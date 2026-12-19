@@ -8,6 +8,7 @@ Index of Bedbug documentation.
 - `PIPELINE.md`: Omega workflow steps, zod contracts, crash durability, scheduling, run logs, Tirion fixing, SonarQube gate, and Morning Report delivery.
 - `DEMO.md`: 3-minute demo shot list and hackathon submission checklist.
 - `FEEDBACK.md`: Running hackathon feedback notes for Omega and Tirion.
+- `TODO.md`: Prioritized product, distribution, web UI, and workflow follow-ups.
 
 ## Where to Find What
 
