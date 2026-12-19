@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { isAbsolute, relative, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
 export const CheckStatus = z.enum(["confirmed", "unverified", "blocked", "passed"]).describe("CheckStatus");
@@ -108,6 +109,26 @@ export function findingKey(target: string, category: Finding["category"], locati
 export function isWithin(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel.split(sep)[0] !== ".." && !isAbsolute(rel);
+}
+
+function realPath(path: string): string {
+  let existing = resolve(path);
+  const missing: string[] = [];
+  while (!lstatSync(existing, { throwIfNoEntry: false })) {
+    const parent = dirname(existing);
+    if (parent === existing) break;
+    missing.unshift(basename(existing));
+    existing = parent;
+  }
+  return join(realpathSync(existing), ...missing);
+}
+
+export function isRealWithin(root: string, path: string): boolean {
+  try {
+    return isWithin(realPath(root), realPath(path));
+  } catch {
+    return false;
+  }
 }
 
 export function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {

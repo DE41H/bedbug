@@ -14,7 +14,5 @@
 
 ## Workflow coverage
 
-- Use configured `targets[].docsPages` when checking documentation, or remove the unsupported configuration option.
-- Start configured backing services from `ContainerPlan.services` or report clearly that a target requiring them cannot run.
 - Validate requested report dates and return a clear error when no run or report exists for that night.
 - Verify the full nightly workflow against a configured target, including container startup, Tirion PR creation, SonarQube gating, Discord delivery, and crash recovery.

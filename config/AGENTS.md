@@ -4,10 +4,10 @@ Runtime configuration and secrets loaded by `src/config.ts`.
 
 ## Files
 
-- `bedbug.example.yaml`: Tracked example config showing `schedule`, `model`, `limits`, and `targets`.
+- `bedbug.example.yaml`: Tracked example config showing `model`, `uiUrl`, `limits`, and `targets`.
 - `bedbug.yaml`: Local runtime config (gitignored); copied from `bedbug.example.yaml` by `bb init`.
 - `.env.example`: Tracked list of required and optional secret names.
-- `.env`: Local secrets file (gitignored); copied from `.env.example` by `bb init` and loaded only on the host.
+- `.env`: Local secrets file (gitignored); copied from `.env.example` by `bb init` and parsed only on the host; the three Bedbug secrets stay out of `process.env`, other variables (such as the model provider key) are copied in when unset.
 - `.gitignore.example`: Template copied to `.gitignore` by `bb init` to protect local config and secrets.
 
 ## Secrets

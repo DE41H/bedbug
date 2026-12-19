@@ -23,15 +23,14 @@ export type ActionRow = {
 };
 
 export type FindingRow = {
+  run_id: string;
   key: string;
   target: string;
-  run_id: string;
   status: CheckStatus;
   severity: Severity | null;
   title: string;
   body: string;
-  first_seen: string;
-  last_seen: string;
+  seen_at: string;
 };
 
 const schema = `
@@ -44,18 +43,18 @@ CREATE TABLE IF NOT EXISTS runs (
   finished_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS runs_night_target ON runs (night, target);
-CREATE TABLE IF NOT EXISTS findings (
-  key TEXT PRIMARY KEY,
-  target TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS run_findings (
   run_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  target TEXT NOT NULL,
   status TEXT NOT NULL,
   severity TEXT,
   title TEXT NOT NULL,
   body TEXT NOT NULL,
-  first_seen TEXT NOT NULL,
-  last_seen TEXT NOT NULL
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, key)
 );
-CREATE INDEX IF NOT EXISTS findings_run_id ON findings (run_id);
+CREATE INDEX IF NOT EXISTS run_findings_key ON run_findings (key);
 CREATE TABLE IF NOT EXISTS actions (
   key TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -86,15 +85,14 @@ export function openDb(path = "db/bedbug.sqlite") {
   );
   const updateRun = db.prepare("UPDATE runs SET status = ?, finished_at = ? WHERE id = ?");
   const selectRun = db.prepare("SELECT * FROM runs WHERE night = ? AND target = ?");
-  const selectUnfinished = db.prepare("SELECT * FROM runs WHERE status = 'running' ORDER BY started_at");
   const insertFinding = db.prepare(
-    `INSERT INTO findings (key, target, run_id, status, severity, title, body, first_seen, last_seen)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (key) DO UPDATE SET run_id = excluded.run_id, status = excluded.status, severity = excluded.severity,
-       title = excluded.title, body = excluded.body, last_seen = excluded.last_seen`,
+    `INSERT INTO run_findings (run_id, key, target, status, severity, title, body, seen_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (run_id, key) DO UPDATE SET status = excluded.status, severity = excluded.severity,
+       title = excluded.title, body = excluded.body, seen_at = excluded.seen_at`,
   );
-  const selectFindings = db.prepare("SELECT body FROM findings WHERE run_id = ? ORDER BY key");
-  const selectFinding = db.prepare("SELECT body FROM findings WHERE key = ?");
+  const selectFindings = db.prepare("SELECT body FROM run_findings WHERE run_id = ? ORDER BY key");
+  const selectFinding = db.prepare("SELECT body FROM run_findings WHERE key = ? ORDER BY seen_at DESC LIMIT 1");
   const insertIntent = db.prepare(
     "INSERT INTO actions (key, kind, status, updated_at) VALUES (?, ?, 'intent', ?) ON CONFLICT (key) DO NOTHING",
   );
@@ -118,21 +116,16 @@ export function openDb(path = "db/bedbug.sqlite") {
     runFor(night: string, target: string): RunRow | undefined {
       return selectRun.get(night, target) as RunRow | undefined;
     },
-    unfinishedRuns(): RunRow[] {
-      return selectUnfinished.all() as RunRow[];
-    },
     upsertFinding(runId: string, target: string, finding: Finding): void {
-      const seenAt = now();
       insertFinding.run(
+        runId,
         finding.key,
         target,
-        runId,
         finding.status,
         finding.severity ?? null,
         finding.title,
         JSON.stringify(finding),
-        seenAt,
-        seenAt,
+        now(),
       );
     },
     findingsForRun(runId: string): Finding[] {

@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Config } from "./config.ts";
-import { type ContainerPlan, isWithin, parse } from "./contracts.ts";
+import { type ContainerPlan, isRealWithin, parse } from "./contracts.ts";
 
 export type Target = Config["targets"][number];
 export type Limits = Config["limits"];
@@ -46,12 +46,12 @@ const defaultIgnore = [".git", ".env*", "**/.env*", "*.pem", "**/*.pem", "*.key"
 
 export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export function execute(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<Output> {
+export function execute(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Output> {
   return new Promise((done, fail) => {
     execFile(
       command,
       args,
-      { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: "utf8", ...(env ? { env } : {}) },
+      { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: "utf8", ...(env ? { env } : {}), ...(signal ? { signal } : {}) },
       (error, stdout, stderr) => {
         if (error) {
           const message = `${command} ${args.join(" ")} failed: ${(stderr.trim() || error.message).slice(-2000)}`;
@@ -62,21 +62,23 @@ export function execute(command: string, args: string[], timeoutMs: number, env?
   });
 }
 
-const podman = async (args: string[], timeoutMs = 120_000): Promise<string> =>
-  (await execute("podman", args, timeoutMs, podmanEnv)).stdout;
-const git = async (args: string[]): Promise<string> => (await execute("git", args, 600_000)).stdout;
+const podman = async (args: string[], timeoutMs = 120_000, signal?: AbortSignal): Promise<string> =>
+  (await execute("podman", args, timeoutMs, podmanEnv, signal)).stdout;
+const git = async (args: string[], signal?: AbortSignal): Promise<string> => (await execute("git", args, 600_000, undefined, signal)).stdout;
 
 export function resourceName(target: string, runId: string): string {
   if (!idPattern.test(target) || !idPattern.test(runId)) throw new Error(`Invalid target or run id: ${target} ${runId}`);
   return `bedbug-${target}-${runId}`;
 }
 
-export const runFilter = (runId: string): string => `label=bedbug.run=${runId}`;
+export const runLabel = (runId: string): string => `bedbug.run=${runId}`;
+export const targetLabel = (target: string): string => `bedbug.target=${target}`;
+const cleanupLabelPattern = /^bedbug\.(?:run|target)=[a-z0-9][a-z0-9-]*$/;
 export const labelArgs = (runId: string, target: string): string[] => [
   "--label",
-  `bedbug.run=${runId}`,
+  runLabel(runId),
   "--label",
-  `bedbug.target=${target}`,
+  targetLabel(target),
 ];
 export const imageTag = (target: string, runId: string): string => `bedbug-${target}:${runId}`;
 export const generatedDir = (workspace: string): string => join(dirname(workspace), "generated");
@@ -105,18 +107,18 @@ export async function checkPodman(): Promise<string> {
 
 export const workspaceDir = (target: string, root = "pods"): string => resolve(root, target, "repo");
 
-export async function checkout(target: Target, root = "pods"): Promise<string> {
+export async function checkout(target: Target, root = "pods", signal?: AbortSignal): Promise<string> {
   const repo = workspaceDir(target.name, root);
   mkdirSync(generatedDir(repo), { recursive: true });
-  if (existsSync(join(repo, ".git"))) await git(["-C", repo, "fetch", "--prune", "origin"]);
-  else await git(["clone", "--no-checkout", "--", target.git, repo]);
-  await git(["-C", repo, "checkout", "--detach", `origin/${target.branch}`]);
+  if (existsSync(join(repo, ".git"))) await git(["-C", repo, "fetch", "--prune", "origin"], signal);
+  else await git(["clone", "--no-checkout", "--", target.git, repo], signal);
+  await git(["-C", repo, "checkout", "--detach", `origin/${target.branch}`], signal);
   return repo;
 }
 
 function resolveInside(workspace: string, path: string): string {
   const absolute = resolve(workspace, path);
-  if (!isWithin(workspace, absolute) && !isWithin(generatedDir(workspace), absolute)) {
+  if (!isRealWithin(workspace, absolute) && !isRealWithin(generatedDir(workspace), absolute)) {
     throw new Error(`Path escapes the workspace: ${path}`);
   }
   return absolute;
@@ -143,11 +145,12 @@ function writeDefaultIgnore(workspace: string): string {
   return path;
 }
 
-export async function buildImage(plan: ContainerPlan, workspace: string, runId: string, timeoutMs: number): Promise<string> {
+export async function buildImage(plan: ContainerPlan, workspace: string, runId: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+  if (/\.ya?ml$/i.test(plan.containerfile)) throw new Error(`${plan.containerfile} is a compose file, not a Containerfile; Bedbug builds only Containerfiles and Dockerfiles`);
   const containerfile = resolveInside(workspace, plan.containerfile);
   const context = resolveInside(workspace, plan.buildContext);
   const hasIgnore = ignoreFileNames.some((name) => existsSync(join(context, name)));
-  await podman(buildArgs(plan, runId, containerfile, context, hasIgnore ? undefined : writeDefaultIgnore(workspace)), timeoutMs);
+  await podman(buildArgs(plan, runId, containerfile, context, hasIgnore ? undefined : writeDefaultIgnore(workspace)), timeoutMs, signal);
   return imageTag(plan.target, runId);
 }
 
@@ -193,34 +196,33 @@ export function podArgs(plan: ContainerPlan, limits: Limits, runId: string, allo
   };
 }
 
-export async function startPod(plan: ContainerPlan, limits: Limits, runId: string, allowEgress: boolean): Promise<RunningPod> {
+export async function startPod(plan: ContainerPlan, limits: Limits, runId: string, allowEgress: boolean, signal?: AbortSignal): Promise<RunningPod> {
   const { pod, container, network, steps } = podArgs(plan, limits, runId, allowEgress);
-  for (const step of steps) await podman(step);
+  for (const step of steps) await podman(step, undefined, signal);
   const format = `{{(index (index .InfraConfig.PortBindings "${plan.port}/tcp") 0).HostPort}}`;
-  const hostPort = (await podman(["pod", "inspect", pod, "--format", format])).trim();
+  const hostPort = (await podman(["pod", "inspect", pod, "--format", format], undefined, signal)).trim();
   if (!/^\d+$/.test(hostPort)) throw new Error(`Pod ${pod} has no host port for ${plan.port}: ${hostPort}`);
   return { pod, container, network, baseUrl: `http://127.0.0.1:${hostPort}` };
 }
 
-export async function waitHealthy(baseUrl: string, healthPath: string, timeoutMs: number): Promise<number> {
+export async function waitHealthy(baseUrl: string, healthPath: string, timeoutMs: number, signal?: AbortSignal): Promise<number> {
   const url = new URL(`${baseUrl}${healthPath.startsWith("/") ? "" : "/"}${healthPath}`);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    signal?.throwIfAborted();
     try {
-      const response = await fetch(url, {
-        redirect: "manual",
-        signal: AbortSignal.timeout(Math.max(1, Math.min(2000, deadline - Date.now()))),
-      });
+      const timeout = AbortSignal.timeout(Math.max(1, Math.min(2000, deadline - Date.now())));
+      const response = await fetch(url, { redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       await response.body?.cancel();
       if (response.status < 500) return response.status;
     } catch {}
-    await sleep(Math.min(500, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(500, Math.max(0, deadline - Date.now())), undefined, signal ? { signal } : {});
   }
   throw new Error(`${url.href} not healthy after ${timeoutMs} ms`);
 }
 
-export async function podLogs(container: string, lines = 80): Promise<string> {
-  const { stdout, stderr } = await execute("podman", ["logs", "--tail", String(lines), container], 30_000, podmanEnv);
+export async function podLogs(container: string, signal?: AbortSignal, lines = 80): Promise<string> {
+  const { stdout, stderr } = await execute("podman", ["logs", "--tail", String(lines), container], 30_000, podmanEnv, signal);
   return [stdout, stderr].filter(Boolean).join("\n").trimEnd();
 }
 
@@ -231,8 +233,8 @@ export const cleanupSteps: { list: string[]; remove: string[][] }[] = [
   { list: ["images", "-q"], remove: [["rmi", "-f"]] },
 ];
 
-export async function cleanup(runId: string): Promise<string[]> {
-  if (!idPattern.test(runId)) return [`Invalid run id: ${runId}`];
+export async function cleanup(label: string): Promise<string[]> {
+  if (!cleanupLabelPattern.test(label)) return [`Invalid cleanup label: ${label}`];
   const errors: string[] = [];
   const attempt = async (args: string[]): Promise<string> => {
     try {
@@ -243,7 +245,7 @@ export async function cleanup(runId: string): Promise<string[]> {
     }
   };
   for (const { list, remove } of cleanupSteps) {
-    const output = await attempt([...list, "--filter", runFilter(runId)]);
+    const output = await attempt([...list, "--filter", `label=${label}`]);
     const ids = [...new Set(output.split("\n").map((id) => id.trim()).filter(Boolean))];
     if (ids.length === 0) continue;
     for (const command of remove) await attempt([...command, ...ids]);

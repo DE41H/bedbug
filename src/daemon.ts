@@ -45,25 +45,50 @@ export async function runNight(options: NightOptions, now = new Date()): Promise
 
   const runTarget = async (target: Target, runId: string, resume: boolean, log: RunLog): Promise<void> => {
     const checkpointFile = join(checkpointsDir, `${runId}.json`);
-    db.startRun(runId, night, target.name);
-    const workspace = resume ? workspaceDir(target.name, podsDir) : await ops.checkout(target, podsDir);
-    const { workflow, runner } = buildWorkflow({ ...options, runId, night, target, workspace, log, provider, checkpointFile, operations: ops });
-    const input: AgentWorkflowRunInput = { input: { runId, night, target: target.name } };
-    const limited = { ...input, signal: AbortSignal.timeout(config.limits.targetMinutes * 60_000) };
-    let output;
-    if (resume) {
-      const checkpoint = readCheckpoint(checkpointFile);
-      log.write("resumed", { checkpoint: checkpoint.id, completed: checkpoint.completedNodeIds });
-      output = await runner.resume(workflow, limited, { checkpoint });
-    } else {
-      log.write("started", { target: target.name });
-      output = await runner.run(workflow, limited);
+    const budgetMs = config.limits.targetMinutes * 60_000;
+    const deadline = Date.now() + budgetMs;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`target ran longer than ${config.limits.targetMinutes} min`)), budgetMs);
+    const { signal } = controller;
+    try {
+      db.startRun(runId, night, target.name);
+      const workspace = resume ? workspaceDir(target.name, podsDir) : await ops.checkout(target, podsDir, signal);
+      const { workflow, runner, settled } = buildWorkflow({
+        ...options,
+        runId,
+        night,
+        target,
+        workspace,
+        log,
+        provider,
+        checkpointFile,
+        operations: ops,
+        signal,
+        deadline,
+      });
+      const input: AgentWorkflowRunInput = { input: { runId, night, target: target.name } };
+      const limited = { ...input, signal };
+      let output;
+      try {
+        if (resume) {
+          const checkpoint = readCheckpoint(checkpointFile);
+          log.write("resumed", { checkpoint: checkpoint.id, completed: checkpoint.completedNodeIds });
+          output = await runner.resume(workflow, limited, { checkpoint });
+        } else {
+          log.write("started", { target: target.name });
+          output = await runner.run(workflow, limited);
+        }
+      } finally {
+        await settled();
+      }
+      if (output.status !== "succeeded") throw new Error(`Workflow ${output.status}: ${JSON.stringify(output.output).slice(0, 500)}`);
+      await store.save({ workflow, input, run: output });
+      db.finishRun(runId, "finished");
+      rmSync(checkpointFile, { force: true });
+      log.write("finished");
+    } finally {
+      clearTimeout(timer);
     }
-    if (output.status !== "succeeded") throw new Error(`Workflow ${output.status}: ${JSON.stringify(output.output).slice(0, 500)}`);
-    await store.save({ workflow, input, run: output });
-    db.finishRun(runId, "finished");
-    rmSync(checkpointFile, { force: true });
-    log.write("finished");
   };
 
   const results: TargetResult[] = [];

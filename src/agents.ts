@@ -22,9 +22,23 @@ import {
 } from "@future-agi/omega-core";
 import { z } from "zod";
 import type { Config } from "./config.ts";
-import { ContainerPlan, DocsInventory, type Finding, Findings, Triage, TriageItem, findingKey, isWithin, parse } from "./contracts.ts";
+import { ContainerPlan, DocsInventory, type Finding, Findings, Triage, TriageItem, findingKey, isRealWithin, parse } from "./contracts.ts";
 import type { Db } from "./db.ts";
-import { buildImage, checkPodman, checkout, cleanup, errorMessage, generatedDir, podArgs, podLogs, startPod, type Target, waitHealthy } from "./pod.ts";
+import {
+  buildImage,
+  checkPodman,
+  checkout,
+  cleanup,
+  errorMessage,
+  generatedDir,
+  podArgs,
+  podLogs,
+  runLabel,
+  startPod,
+  type Target,
+  targetLabel,
+  waitHealthy,
+} from "./pod.ts";
 import { inventoryDocs, probeApi } from "./prober.ts";
 import type { RunLog } from "./runlog.ts";
 
@@ -35,7 +49,16 @@ export const TriageDraftItem = TriageItem.omit({ fix: true }).describe("TriageDr
 export type TriageDraftItem = z.infer<typeof TriageDraftItem>;
 export type TriageDraft = { schemaVersion: 1; runId: string; target: string; items: TriageDraftItem[] };
 
-export type StepContext = { runId: string; night: string; target: Target; workspace: string; db: Db; log: RunLog };
+export type StepContext = {
+  runId: string;
+  night: string;
+  target: Target;
+  workspace: string;
+  db: Db;
+  log: RunLog;
+  signal: AbortSignal;
+  deadline: number;
+};
 export type FixStep = (triage: TriageDraft, context: StepContext) => Promise<Triage>;
 export type ReportInput = { findings: Findings; triage: Triage };
 export type ReportStep = (results: ReportInput, context: StepContext) => Promise<JsonObject>;
@@ -65,8 +88,10 @@ const toJson = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value));
 
 const containerizeInstructions = (target: Target): string => `You prepare the API repository "${target.name}" to run in a rootless Podman container.
 Inspect it with list_files and read_file; paths are relative to the repository root.
-If it has a Containerfile, Dockerfile or compose file, reuse it: set source "existing" and containerfile to its path.
+If it has a Containerfile or Dockerfile, reuse it: set source "existing" and containerfile to its path.
+If it has only a compose file, read it: when the API service has build.context and dockerfile, set source "existing", containerfile to that dockerfile and buildContext to that context, both relative to the repository root.
 Otherwise write a Containerfile with write_generated_file, set source "generated" and containerfile to the path it returns.
+containerfile must never point at a compose file.
 buildContext is the repository-relative build directory, usually ".".
 Find the port the API listens on and a health path that answers GET without authentication.
 env holds only non-secret settings the API needs to start; never put secrets, tokens or passwords in it.
@@ -79,7 +104,7 @@ When several findings share a root cause, return only the most representative on
 
 function confined(root: string, path: string): string {
   const absolute = resolve(root, path);
-  if (!isWithin(root, absolute) || relative(root, absolute).split(sep).some(hiddenName)) throw new Error(`Path not allowed: ${path}`);
+  if (!isRealWithin(root, absolute) || relative(root, absolute).split(sep).some(hiddenName)) throw new Error(`Path not allowed: ${path}`);
   return absolute;
 }
 
@@ -156,14 +181,33 @@ export function buildWorkflow(deps: WorkflowDeps) {
   const { runId, target, workspace, db, log, config, provider } = deps;
   const ops = { ...operations, ...deps.operations };
   const envelope = { schemaVersion: 1, runId, target: target.name } as const;
-  const context: StepContext = { runId, night: deps.night, target, workspace, db, log };
+  const { signal } = deps;
+  const context: StepContext = { runId, night: deps.night, target, workspace, db, log, signal, deadline: deps.deadline };
   const retry = { maxAttempts: 2, backoffMs: 5_000 };
+  const running = new Set<Promise<unknown>>();
+
+  const track = <T>(work: Promise<T>): Promise<T> => {
+    running.add(work);
+    const forget = (): void => {
+      running.delete(work);
+    };
+    work.then(forget, forget);
+    return work;
+  };
+
+  const settled = async (): Promise<void> => {
+    while (running.size) await Promise.allSettled([...running]);
+  };
 
   const step = (id: string, run: (input: unknown) => Promise<unknown>, options: OmegaToolWorkflowStepOptions = {}) =>
-    toolStep(id, tool({ name: id, description: id, schema: z.looseObject({}), execute: async (input) => toJson(await run(input)) }), options);
+    toolStep(id, tool({ name: id, description: id, schema: z.looseObject({}), execute: async (input) => toJson(await track(run(input))) }), options);
 
   const startupBlocked = (plan: ContainerPlan, inventory: DocsInventory, error: unknown, logs: string): Findings => {
     const observedAt = new Date().toISOString();
+    const needs = [
+      ...(plan.services.length ? [`needs backing services: ${plan.services.join(", ")}`] : []),
+      ...(plan.risks.length ? [`risks: ${plan.risks.join("; ")}`] : []),
+    ];
     const finding: Finding = {
       key: findingKey(target.name, "api", plan.containerfile, "startup"),
       category: "api",
@@ -171,32 +215,34 @@ export function buildWorkflow(deps: WorkflowDeps) {
       title: `${target.name} did not start in its pod`,
       evidence: [
         { kind: "command", summary: errorMessage(error).slice(-2000) || "unknown error", location: plan.containerfile, observedAt },
+        ...(needs.length ? [{ kind: "command" as const, summary: needs.join("; "), observedAt }] : []),
         ...(logs ? [{ kind: "log" as const, summary: logs.slice(-2000), observedAt }] : []),
       ],
     };
     return parse(Findings, { ...envelope, findings: [...inventory.checks, finding] });
   };
 
-  const cleanUp = async (): Promise<void> => {
-    const errors = await ops.cleanup(runId);
+  const cleanUp = async (label: string): Promise<void> => {
+    const errors = await ops.cleanup(label);
     if (errors.length) log.write("cleanup.failed", { step: "probe", errors: errors.map((error) => error.slice(0, 300)) });
   };
 
   const probe = async (plan: ContainerPlan, inventory: DocsInventory): Promise<Findings> => {
-    const { container } = podArgs(plan, config.limits, runId, false);
-    await cleanUp();
+    const { container } = podArgs(plan, config.limits, runId, target.egress);
+    await cleanUp(targetLabel(target.name));
     try {
       let baseUrl: string;
       try {
-        await ops.buildImage(plan, workspace, runId, config.limits.targetMinutes * 60_000);
-        ({ baseUrl } = await ops.startPod(plan, config.limits, runId, false));
-        await ops.waitHealthy(baseUrl, plan.healthPath, healthTimeoutMs);
+        await ops.buildImage(plan, workspace, runId, config.limits.targetMinutes * 60_000, signal);
+        ({ baseUrl } = await ops.startPod(plan, config.limits, runId, target.egress, signal));
+        await ops.waitHealthy(baseUrl, plan.healthPath, healthTimeoutMs, signal);
       } catch (error) {
-        return startupBlocked(plan, inventory, error, await ops.podLogs(container).catch(() => ""));
+        signal.throwIfAborted();
+        return startupBlocked(plan, inventory, error, await ops.podLogs(container, signal).catch(() => ""));
       }
-      return await ops.probeApi({ runId, target: target.name, baseUrl, workspace, inventory, logs: () => ops.podLogs(container) });
+      return await ops.probeApi({ runId, target: target.name, baseUrl, workspace, inventory, logs: () => ops.podLogs(container, signal), signal });
     } finally {
-      await cleanUp();
+      await cleanUp(runLabel(runId));
     }
   };
 
@@ -268,5 +314,5 @@ export function buildWorkflow(deps: WorkflowDeps) {
   const runtime = new OmegaRuntime({ providers: new ProviderRegistry().register(provider) });
   for (const definition of omegaWorkflow.tools) runtime.tools.register(definition);
   const runner = new AgentWorkflowRunner({ runtime, journal: false, onEvent: (event) => record(event, log, deps.checkpointFile) });
-  return { workflow: omegaWorkflow.workflow, runner };
+  return { workflow: omegaWorkflow.workflow, runner, settled };
 }
