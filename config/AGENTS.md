@@ -1,0 +1,23 @@
+# config
+
+Runtime configuration and secrets loaded by `src/config.ts`.
+
+## Files
+
+- `bedbug.example.yaml`: Tracked example config showing `schedule`, `model`, `limits`, and `targets`.
+- `bedbug.yaml`: Local runtime config (gitignored); copied from `bedbug.example.yaml`.
+- `.env.example`: Tracked list of required and optional secret names.
+- `.env`: Local secrets file (gitignored); loaded only on the host.
+
+## Secrets
+
+- `DISCORD_WEBHOOK_URL`: Posts the nightly Morning Report to Discord (optional).
+- `GITHUB_TOKEN`: Passed to `gh` as `GH_TOKEN` for PR checks, creation, and ready state.
+- `SONAR_TOKEN`: Queries SonarCloud issues when a PR quality gate fails.
+- `ANTHROPIC_API_KEY`: Authenticates the model provider for `containerize` and `triage` agent steps.
+
+## Rules
+
+- Never commit `bedbug.yaml` or `.env`.
+- Never pass `.env`, `GITHUB_TOKEN`, or `SONAR_TOKEN` into target pods, Tirion, or run logs.
+- Update `bedbug.example.yaml` and `.env.example` when config keys or secret names change.
