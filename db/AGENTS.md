@@ -1,21 +1,24 @@
 # db
 
-Runtime SQLite databases and crash-recovery checkpoints for Bedbug. These files are gitignored (`.gitignore` ignores `db/*.sqlite*` and `db/checkpoints/`).
+Runtime SQLite databases and crash-recovery checkpoints (gitignored).
 
 ## Files
 
-- `bedbug.sqlite`: Main SQLite database opened by `src/db.ts` (`openDb`). Uses WAL mode and holds four tables:
-  - `runs`: one row per `(night, target)` with status and timestamps.
-  - `findings`: findings keyed by stable hash, with status, severity, title, JSON body, and `first_seen`/`last_seen`.
-  - `actions`: idempotency log for external effects (`pr:<key>`, `discord:<night>`).
-  - `reports`: per-run `{ findings, triage }` payload used for the Morning Report and web UI.
-- `bedbug.sqlite-wal`: SQLite Write-Ahead Log containing recent writes not yet checkpointed into `bedbug.sqlite`.
-- `bedbug.sqlite-shm`: SQLite Shared Memory index coordinating concurrent access to the `-wal` file.
-- `workflow-runs.sqlite`: Omega `SqliteWorkflowRunStore` for finished workflow runs.
-- `checkpoints/<runId>.json`: Atomic Omega checkpoints written during in-flight runs for crash recovery; deleted when a run finishes.
-- `.gitkeep`: Keeps this directory tracked in git.
+- `bedbug.sqlite`: Main WAL-mode SQLite database opened by `src/db.ts`.
+- `bedbug.sqlite-wal`: Write-Ahead Log with recent writes not yet checkpointed.
+- `bedbug.sqlite-shm`: Shared Memory index coordinating concurrent `-wal` access.
+- `workflow-runs.sqlite`: Omega store for finished workflow runs.
+- `checkpoints/<runId>.json`: Atomic Omega checkpoints for crash recovery; deleted on finish.
+- `.gitkeep`: Keeps `db/` tracked in git.
 
-## Notes
+## Tables
+
+- `runs`: One row per `(night, target)` with status and timestamps.
+- `findings`: Findings keyed by hash with status, severity, title, body, and timestamps.
+- `actions`: Idempotency log for external effects (`pr:<key>`, `discord:<night>`).
+- `reports`: Per-run `{ findings, triage }` payload for the Morning Report and web UI.
+
+## Rules
 
 - Do not edit or commit runtime database or checkpoint files.
-- Keep `bedbug.sqlite`, `-wal`, and `-shm` together when inspecting or backing up the database.
+- Keep `bedbug.sqlite`, `-wal`, and `-shm` together when inspecting or backing up.
