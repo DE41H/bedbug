@@ -1,6 +1,6 @@
 # src
 
-TypeScript source modules executed directly by Node >= 22.18 with built-in type stripping.
+TypeScript source modules executed directly by Node >= 26 with built-in type stripping.
 
 ## Files
 

@@ -356,22 +356,22 @@ export async function inventoryDocs(
 
 export function sample(schema: unknown, depth = 0): unknown {
   if (!isRecord(schema)) return undefined;
-  if (schema.example !== undefined) return schema.example;
-  if (schema.default !== undefined) return schema.default;
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
+  if (schema["example"] !== undefined) return schema["example"];
+  if (schema["default"] !== undefined) return schema["default"];
+  if (Array.isArray(schema["enum"]) && schema["enum"].length > 0) return schema["enum"][0];
   if (depth > 5) return undefined;
-  if (Array.isArray(schema.allOf)) {
-    return Object.assign({}, ...schema.allOf.map((part) => sample(part, depth + 1)).filter(isRecord));
+  if (Array.isArray(schema["allOf"])) {
+    return Object.assign({}, ...schema["allOf"].map((part) => sample(part, depth + 1)).filter(isRecord));
   }
-  const variants = schema.oneOf ?? schema.anyOf;
+  const variants = schema["oneOf"] ?? schema["anyOf"];
   if (Array.isArray(variants)) return sample(variants[0], depth + 1);
-  const type = Array.isArray(schema.type) ? schema.type.find((entry) => entry !== "null") : schema.type;
-  if (type === "object" || isRecord(schema.properties)) {
-    const properties = isRecord(schema.properties) ? schema.properties : {};
+  const type = Array.isArray(schema["type"]) ? schema["type"].find((entry) => entry !== "null") : schema["type"];
+  if (type === "object" || isRecord(schema["properties"])) {
+    const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
     return Object.fromEntries(Object.entries(properties).map(([name, property]) => [name, sample(property, depth + 1)]));
   }
-  if (type === "array") return [sample(schema.items, depth + 1)].filter((item) => item !== undefined);
-  if (type === "string") return stringSamples[String(schema.format)] ?? "bedbug";
+  if (type === "array") return [sample(schema["items"], depth + 1)].filter((item) => item !== undefined);
+  if (type === "string") return stringSamples[String(schema["format"])] ?? "bedbug";
   if (type === "integer" || type === "number") return 1;
   if (type === "boolean") return true;
   return undefined;

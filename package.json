@@ -5,23 +5,13 @@
   "description": "Overnight API and docs checker that fixes what it finds and writes a Morning Report",
   "scripts": {
     "start": "node src/cli.ts",
-    "dev": "node --watch src/cli.ts",
     "typecheck": "tsc"
   },
-  "keywords": [],
-  "author": "",
   "license": "Apache-2.0",
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.30.1",
-      "onFail": "download"
-    }
-  },
   "packageManager": "pnpm@12.30.1",
   "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=26"
   },
   "dependencies": {
     "@apidevtools/swagger-parser": "^13.1.0",

@@ -6,7 +6,7 @@ Status: built during the Night Shift hackathon.
 
 ## Requirements
 
-- Node.js >= 22.18 and pnpm
+- Node.js >= 26 and pnpm
 - Rootless Podman
 - Tirion
 - GitHub CLI (`gh`)

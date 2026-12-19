@@ -43,7 +43,7 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 
 ## Dependencies
 
-- Node >= 22.18 runs `src/*.ts` directly via type stripping; `tsc` only typechecks.
+- Node >= 26 runs `src/*.ts` directly via type stripping; `tsc` only typechecks.
 - `@future-agi/omega-core`: Agent workflow and runner (never install `@omega/*`, which is an unrelated third party).
 - `zod`: Step handoff schemas and boundary validation.
 - `yaml`: Config parsing.
