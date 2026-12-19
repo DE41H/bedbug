@@ -4,7 +4,7 @@ TypeScript source modules executed directly by Node >= 26 with built-in type str
 
 ## Files
 
-- `cli.ts`: CLI entry point for `init`, `run`, `report`, and `ui`.
+- `cli.ts`: CLI entry point for `init`, `upgrade`, `run`, `report`, and `ui`.
 - `config.ts`: Loads and validates `config/bedbug.yaml` and `config/.env`.
 - `contracts.ts`: Zod step contracts, finding keys, and boundary parsing.
 - `db.ts`: SQLite schema (`runs`, `findings`, `actions`, `reports`) and prepared statements.

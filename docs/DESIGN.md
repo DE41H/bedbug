@@ -59,6 +59,7 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 ## Commands
 
 - `bb init`: Creates `config/bedbug.yaml` and `config/.env` in the current directory when absent.
+- `bb upgrade`: Runs `npm install --global @de41h/bedbug@latest`; only upgrades an npm-global installation.
 - `bb run`: Runs tonight's workflow, prints Markdown report, posts to Discord if configured (delivery failure does not stop the run), exits 0 if all targets finished or skipped.
 - `bb report [--night YYYY-MM-DD] [--send]`: Rebuilds and prints a night's report (default latest night); `--send` posts to Discord at most once per night.
 - `bb ui [--port 4848]`: Serves the web UI on `127.0.0.1`.

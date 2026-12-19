@@ -21,7 +21,7 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 ## Install
 
 - After the npm release, install globally: `npm install --global @de41h/bedbug`.
-- Update a published install with `npm update --global @de41h/bedbug`.
+- Upgrade an npm-global installation to the latest release with `bb upgrade`.
 - For source development, run `pnpm install`, then use `pnpm dev <command>`.
 - For maintainers, `npm pack` builds and inspects the publishable package tarball.
 
@@ -34,6 +34,7 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 ## Commands
 
 - `bb init`: Create local config and secrets templates without overwriting existing files.
+- `bb upgrade`: Install the latest published `@de41h/bedbug` version globally using npm.
 - `bb run`: Check all targets now and print the Morning Report.
 - `bb report --night YYYY-MM-DD`: Rebuild a night's report; add `--send` to post to Discord.
 - `bb ui`: Start the local web UI on `http://127.0.0.1:4848`.
