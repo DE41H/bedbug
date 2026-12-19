@@ -20,8 +20,8 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 
 ## Install
 
-- After the npm release, install globally: `npm install --global bedbug-api-auditor`.
-- Update a published install with `npm update --global bedbug-api-auditor`.
+- After the npm release, install globally: `npm install --global @de41h/bedbug`.
+- Update a published install with `npm update --global @de41h/bedbug`.
 - For source development, run `pnpm install`, then use `pnpm dev <command>`.
 - For maintainers, `npm pack` builds and inspects the publishable package tarball.
 
