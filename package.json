@@ -1,12 +1,23 @@
 {
-  "name": "bedbug",
+  "name": "bedbug-api-auditor",
   "version": "0.1.0",
-  "private": true,
   "description": "Overnight API and docs checker that fixes what it finds and writes a Morning Report",
   "scripts": {
-    "start": "node src/cli.ts",
-    "typecheck": "tsc"
+    "start": "node dist/cli.js",
+    "dev": "node src/cli.ts",
+    "typecheck": "tsc",
+    "build": "tsc --project tsconfig.build.json",
+    "prepack": "npm run build"
   },
+  "bin": {
+    "bb": "./dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "config/bedbug.example.yaml",
+    "config/.env.example",
+    "config/.gitignore.example"
+  ],
   "license": "Apache-2.0",
   "packageManager": "pnpm@12.30.1",
   "type": "module",

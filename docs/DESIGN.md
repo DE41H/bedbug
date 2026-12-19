@@ -7,17 +7,19 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 - Runs overnight against the user's own API repositories, booting each in rootless Podman.
 - Probes the API, checks docs against the live API, and has Tirion open PRs for confirmed findings.
 - Marks PRs ready only after SonarQube passes; posts a Morning Report to Discord and the local web UI.
-- Out of scope: npm/registry publishing, Slack, email, standalone HTML files, hostile targets, VM workers, Redis/queues, blind fuzzing.
+- Packages the host-side CLI as the `bb` binary for the `bedbug-api-auditor` npm release.
+- Out of scope: Slack, email, standalone HTML files, hostile targets, VM workers, Redis/queues, blind fuzzing.
 
 ## Layout
 
 - `config/`: `bedbug.example.yaml` and `.env.example` (local `bedbug.yaml` and `.env` are gitignored).
+- `bb init`: Copies the packaged config and secrets examples into `config/` under the current working directory without overwriting existing files.
 - `db/`: Gitignored SQLite databases and crash-recovery checkpoints.
 - `pods/<repo>/`: Gitignored target checkouts, generated container files, and fix worktrees.
 - `runs/`: Committed JSONL run logs and Tirion transcripts (`runs/tirion/`).
 - `docs/`: Project documentation and `AGENTS.md` index.
 - `tirion-sessions/`: Prompts given to Tirion as build evidence.
-- `src/cli.ts`: CLI entry point for `run`, `report`, and `ui`.
+- `src/cli.ts`: CLI entry point for `init`, `run`, `report`, and `ui`.
 - `src/config.ts`: Loads and validates `config/bedbug.yaml` and `config/.env`.
 - `src/contracts.ts`: Zod step contracts, finding keys, and boundary parsing.
 - `src/db.ts`: SQLite schema and prepared statements.
@@ -43,7 +45,8 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 
 ## Dependencies
 
-- Node >= 26 runs `src/*.ts` directly via type stripping; `tsc` only typechecks.
+- Node >= 26 runs the compiled npm package; `prepack` builds JavaScript and the package exposes the `bb` executable.
+- `pnpm dev <command>` runs the TypeScript source during development; npm installs the compiled CLI package.
 - `@future-agi/omega-core`: Agent workflow and runner (never install `@omega/*`, which is an unrelated third party).
 - `zod`: Step handoff schemas and boundary validation.
 - `yaml`: Config parsing.
@@ -55,9 +58,11 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 
 ## Commands
 
-- `pnpm start run`: Runs tonight's workflow, prints Markdown report, posts to Discord if configured (delivery failure does not stop the run), exits 0 if all targets finished or skipped.
-- `pnpm start report [--night YYYY-MM-DD] [--send]`: Rebuilds and prints a night's report (default latest night); `--send` posts to Discord at most once per night.
-- `pnpm start ui [--port 4848]`: Serves the web UI on `127.0.0.1`.
+- `bb init`: Creates `config/bedbug.yaml` and `config/.env` in the current directory when absent.
+- `bb run`: Runs tonight's workflow, prints Markdown report, posts to Discord if configured (delivery failure does not stop the run), exits 0 if all targets finished or skipped.
+- `bb report [--night YYYY-MM-DD] [--send]`: Rebuilds and prints a night's report (default latest night); `--send` posts to Discord at most once per night.
+- `bb ui [--port 4848]`: Serves the web UI on `127.0.0.1`.
+- Configuration, database, run logs, and target workspaces are resolved relative to the current working directory, not the global npm installation.
 - No daemon exists; scheduling uses an external cron entry.
 
 ## Isolation

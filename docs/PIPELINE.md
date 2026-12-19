@@ -41,7 +41,7 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 
 ## Scheduling
 
-- An external cron entry runs `pnpm start run` nightly; there is no daemon.
+- An external cron entry runs `bb run` nightly; there is no daemon.
 - Nights that already finished are skipped; failed nights are retried.
 
 ## Run Log
@@ -82,5 +82,5 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 - `renderMarkdown` outputs: headline, timing/coverage table, confirmed API findings, confirmed Docs findings, PR outcomes, blocked/unverified checks, Bedbug errors/resumes/skips, and a deterministic closing line.
 - Reproduction commands and `file:line` locations render in code spans; target-controlled text is Markdown-escaped; empty sections note emptiness in one line.
 - Discord (`deliverDiscord`): posts one message under 2000 chars with `?wait=true` and `allowed_mentions: { parse: [] }` under action key `discord:<night>`; never re-sends when `done` and never leaks the webhook URL.
-- Web UI (`pnpm start ui`, default port 4848 on `127.0.0.1`): `GET /` lists nights, `GET /night/<night>` renders HTML via `markdown-it` (`html: false`, `linkify: true`), `GET /api/nights/<night>` returns JSON (404 on invalid/missing night).
+- Web UI (`bb ui`, default port 4848 on `127.0.0.1`): `GET /` lists nights, `GET /night/<night>` renders HTML via `markdown-it` (`html: false`, `linkify: true`), `GET /api/nights/<night>` returns JSON (404 on invalid/missing night).
 - Inline light/dark stylesheet only; no client-side JavaScript or external assets.
