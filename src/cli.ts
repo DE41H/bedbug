@@ -7,12 +7,13 @@ import { loadConfig, loadSecrets } from "./config.ts";
 import { nightOf, runNight, type TargetResult } from "./daemon.ts";
 import { openDb, type Db } from "./db.ts";
 import { createFix } from "./fixer.ts";
-import { errorMessage } from "./pod.ts";
+import { errorMessage, execute } from "./pod.ts";
 import { buildMorningReport, createReport, deliverDiscord, renderMarkdown } from "./reporter.ts";
 import { createServer, serve } from "./server.ts";
 
 export type Command =
   | { command: "init" }
+  | { command: "upgrade" }
   | { command: "run" }
   | { command: "report"; night?: string; send: boolean }
   | { command: "ui"; port: number }
@@ -21,6 +22,7 @@ export type Command =
 export const defaultPort = 4848;
 const commands = [
   ["init", "Create local config and secrets files in the current directory"],
+  ["upgrade", "Upgrade the npm-global Bedbug install to the latest release"],
   ["run", "Check every target for tonight, then print the Morning Report"],
   ["report [--night YYYY-MM-DD] [--send]", "Rebuild the report (default: latest night); --send posts it to Discord"],
   [`ui [--port ${defaultPort}]`, "Serve the web UI on 127.0.0.1"],
@@ -44,6 +46,7 @@ export function parseCli(argv: string[]): Command {
   const [command, ...extra] = positionals;
   if (extra.length) return { command: "help", error: `Unexpected argument: ${extra.join(" ")}` };
   if (command === "init") return { command };
+  if (command === "upgrade") return { command };
   if (command === "run") return { command };
   if (command === "report") {
     if (values.night !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(values.night)) return { command: "help", error: "--night must be YYYY-MM-DD" };
@@ -80,6 +83,18 @@ function initializeProject(): number {
   return 0;
 }
 
+async function upgrade(): Promise<number> {
+  try {
+    const { stdout, stderr } = await execute("npm", ["install", "--global", "@de41h/bedbug@latest"], 600_000);
+    process.stdout.write(stdout);
+    process.stderr.write(stderr);
+    return 0;
+  } catch (error) {
+    console.error(`Bedbug upgrade failed: ${errorMessage(error)}`);
+    return 1;
+  }
+}
+
 async function publish(db: Db, night: string, send: boolean, discordWebhookUrl = loadSecrets().discordWebhookUrl): Promise<void> {
   const report = buildMorningReport(db, night);
   if (send && discordWebhookUrl) {
@@ -112,6 +127,7 @@ async function run(): Promise<number> {
 async function main(argv: string[]): Promise<number> {
   const command = parseCli(argv);
   if (command.command === "init") return initializeProject();
+  if (command.command === "upgrade") return upgrade();
   if (command.command === "run") return run();
   if (command.command === "report") {
     const db = openDb();
