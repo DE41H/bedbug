@@ -20,8 +20,10 @@ bedbug/
 ├── src/
 │   ├── cli.ts               # command entry point: run, ui, daemon
 │   ├── config.ts            # load and validate bedbug.yaml and .env
+│   ├── contracts.ts         # zod step contracts, finding keys, boundary parsing
 │   ├── db.ts                # SQLite schema and prepared statements
 │   ├── daemon.ts            # nightly tick, resume of unfinished runs
+│   ├── runlog.ts            # append-only JSONL run log in runs/
 │   ├── pod.ts               # Podman build, pod lifecycle, logs
 │   ├── prober.ts            # API probes and docs checks
 │   ├── agents.ts            # Omega workflow, steps and schemas

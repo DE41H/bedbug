@@ -1,0 +1,113 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+
+export const CheckStatus = z.enum(["confirmed", "unverified", "blocked", "passed"]).describe("CheckStatus");
+export type CheckStatus = z.infer<typeof CheckStatus>;
+
+export const Severity = z.enum(["low", "medium", "high", "critical"]).describe("Severity");
+export type Severity = z.infer<typeof Severity>;
+
+export const RunStatus = z.enum(["running", "finished", "failed"]).describe("RunStatus");
+export type RunStatus = z.infer<typeof RunStatus>;
+
+export const ActionKind = z.enum(["pr", "discord"]).describe("ActionKind");
+export type ActionKind = z.infer<typeof ActionKind>;
+
+export const ActionStatus = z.enum(["intent", "done", "failed"]).describe("ActionStatus");
+export type ActionStatus = z.infer<typeof ActionStatus>;
+
+const text = z.string().min(1);
+const line = z.number().int().positive();
+
+export const Evidence = z
+  .object({
+    kind: z.enum(["http", "openapi", "file", "link", "log", "command"]),
+    summary: text,
+    location: text.optional(),
+    request: z.object({ method: text, url: text }).optional(),
+    response: z.object({ status: z.number().int(), excerpt: z.string().optional() }).optional(),
+    observedAt: z.iso.datetime(),
+  })
+  .describe("Evidence");
+export type Evidence = z.infer<typeof Evidence>;
+
+export const Finding = z
+  .object({
+    key: text,
+    category: z.enum(["api", "docs"]),
+    status: CheckStatus,
+    severity: Severity.optional(),
+    title: text,
+    evidence: z.array(Evidence),
+    reproduction: text.optional(),
+  })
+  .describe("Finding");
+export type Finding = z.infer<typeof Finding>;
+
+export const TriageItem = z
+  .object({
+    findingKey: text,
+    severity: Severity,
+    rootCause: text,
+    fix: z.object({
+      outcome: z.enum(["pr_opened", "pr_ready", "gate_failed", "tirion_failed", "skipped"]),
+      prUrl: z.url().optional(),
+      reason: text.optional(),
+    }),
+  })
+  .describe("TriageItem");
+export type TriageItem = z.infer<typeof TriageItem>;
+
+const envelope = {
+  schemaVersion: z.literal(1),
+  runId: text,
+  target: text,
+};
+
+export const ContainerPlan = z
+  .object({
+    ...envelope,
+    source: z.enum(["existing", "generated"]),
+    containerfile: text,
+    buildContext: text,
+    port: z.number().int().min(1).max(65535),
+    healthPath: text,
+    env: z.record(z.string(), z.string()),
+    services: z.array(text),
+    risks: z.array(text),
+  })
+  .describe("ContainerPlan");
+export type ContainerPlan = z.infer<typeof ContainerPlan>;
+
+export const DocsInventory = z
+  .object({
+    ...envelope,
+    links: z.array(
+      z.object({ url: text, sourceFile: text, line, kind: z.enum(["local", "anchor", "external"]) }),
+    ),
+    examples: z.array(
+      z.object({ method: text, path: text, body: z.string().optional(), sourceFile: text, line, raw: text }),
+    ),
+    openapiPath: text.optional(),
+    checks: z.array(Finding),
+  })
+  .describe("DocsInventory");
+export type DocsInventory = z.infer<typeof DocsInventory>;
+
+export const Findings = z.object({ ...envelope, findings: z.array(Finding) }).describe("Findings");
+export type Findings = z.infer<typeof Findings>;
+
+export const Triage = z.object({ ...envelope, items: z.array(TriageItem) }).describe("Triage");
+export type Triage = z.infer<typeof Triage>;
+
+export function findingKey(target: string, category: Finding["category"], location: string, signature: string): string {
+  return createHash("sha256").update([target, category, location, signature].join("\0")).digest("hex").slice(0, 16);
+}
+
+export function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    throw new Error(`Invalid ${schema.description ?? "input"}: ${z.prettifyError(result.error)}`);
+  }
+  return result.data;
+}
