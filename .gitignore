@@ -5,3 +5,4 @@ db/*.sqlite*
 db/checkpoints/
 pods/*
 !pods/.gitkeep
+!pods/AGENTS.md
