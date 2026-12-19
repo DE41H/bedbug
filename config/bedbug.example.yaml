@@ -1,0 +1,14 @@
+schedule: "0 1 * * *"
+model: anthropic:claude-sonnet-5-5
+limits:
+  cpus: 2
+  memory: 2g
+  pids: 512
+  targetMinutes: 60
+targets:
+  - name: example-api
+    git: https://github.com/your-org/example-api.git
+    branch: main
+    openapi: openapi.yaml
+    docsPages:
+      - /docs

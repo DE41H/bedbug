@@ -1,22 +1,13 @@
 {
   "name": "bedbug",
-  "version": "1.0.0",
-  "description": "Overnight API reliability and documentation checker",
-  "bin": {
-    "bedbug": "dist/cli.js"
-  },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE"
-  ],
+  "version": "0.1.0",
+  "private": true,
+  "description": "Overnight API and docs checker that fixes what it finds and writes a Morning Report",
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "dev": "node scripts/dev.mjs",
-    "start": "node scripts/start.mjs",
-    "prepack": "node scripts/build.mjs",
-    "test": "node scripts/run-tests.mjs",
-    "typecheck": "node scripts/typecheck.mjs"
+    "start": "node src/cli.ts",
+    "dev": "node --watch src/cli.ts",
+    "test": "node --test",
+    "typecheck": "tsc"
   },
   "keywords": [],
   "author": "",
