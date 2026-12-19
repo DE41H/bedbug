@@ -56,7 +56,7 @@ export function createServer(db: Db, runsDir = "runs"): Hono {
 
   app.get("/", (c) => {
     const nights = db.nights().map((night) => `- [${night}](/night/${night}): ${headline(buildMorningReport(db, night, runsDir))}`);
-    return c.html(page("Bedbug Morning Reports", ["# Bedbug Morning Reports", "", ...(nights.length ? nights : ["No nights yet. Run `pnpm start run` first."])].join("\n"), true));
+    return c.html(page("Bedbug Morning Reports", ["# Bedbug Morning Reports", "", ...(nights.length ? nights : ["No nights yet. Run `bb run` first."])].join("\n"), true));
   });
 
   app.get("/night/:night", (c) => {

@@ -11,32 +11,42 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 
 ## Requirements
 
-- Node.js >= 26 and pnpm.
+- Node.js >= 26.
+- Git.
 - Rootless Podman.
 - Tirion.
 - GitHub CLI (`gh`).
 - SonarQube Cloud project for each target repository.
 
+## Install
+
+- After the npm release, install globally: `npm install --global bedbug-api-auditor`.
+- Update a published install with `npm update --global bedbug-api-auditor`.
+- For source development, run `pnpm install`, then use `pnpm dev <command>`.
+- For maintainers, `npm pack` builds and inspects the publishable package tarball.
+
 ## Setup
 
-- Install dependencies: `pnpm install`
-- Copy config: `cp config/bedbug.example.yaml config/bedbug.yaml` and edit target entries.
-- Copy secrets: `cp config/.env.example config/.env` and fill in provider and token values.
+- Create a Bedbug project directory and run `bb init` there to create `config/bedbug.yaml`, `config/.env`, and a config-local `.gitignore` that protects the local config and secrets.
+- Edit `config/bedbug.yaml` with target entries and fill in secrets in `config/.env`.
+- Run Bedbug commands from the project directory; configuration, database, run logs, and target workspaces are stored relative to it.
 
 ## Commands
 
-- `pnpm start run`: Check all targets now and print the Morning Report.
-- `pnpm start report --night YYYY-MM-DD`: Rebuild a night's report; add `--send` to post to Discord.
-- `pnpm start ui`: Start the local web UI on `http://127.0.0.1:4848`.
+- `bb init`: Create local config and secrets templates without overwriting existing files.
+- `bb run`: Check all targets now and print the Morning Report.
+- `bb report --night YYYY-MM-DD`: Rebuild a night's report; add `--send` to post to Discord.
+- `bb ui`: Start the local web UI on `http://127.0.0.1:4848`.
 
 ## Scheduling
 
-- Nightly cron: `0 1 * * * cd /path/to/bedbug && pnpm start run >> runs/cron.log 2>&1`
+- Nightly cron: `0 1 * * * cd /path/to/bedbug-project && bb run >> runs/cron.log 2>&1`
 
 ## Docs
 
 - [Design](docs/DESIGN.md): Scope, layout, configuration, dependencies, isolation, and decisions.
 - [Pipeline](docs/PIPELINE.md): Omega workflow, contracts, durability, Tirion, SonarQube, and Morning Report.
+- [TODO](docs/TODO.md): Planned product, distribution, web UI, and workflow follow-ups.
 - [Demo](docs/DEMO.md): Demo video shot list and submission checklist.
 - [Feedback](docs/FEEDBACK.md): Notes on Tirion and Omega.
 

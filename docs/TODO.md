@@ -5,8 +5,7 @@
 - Support Docker alongside Podman while preserving rootless execution, resource limits, network isolation, and safe cleanup.
 - Provide an optional managed daemon or OS service for scheduled runs, status, logs, and restart recovery while retaining one-shot operation.
 - Refine the CLI around clear run, report, UI, and service commands, and expose the command as `bb`.
-- Package Bedbug for direct Node.js/npm use so users can install it globally with `npm install --global` without requiring pnpm at runtime.
-- Revisit the current decision that npm/registry publishing is out of scope before choosing how to distribute a globally installable package.
+- Publish `bedbug-api-auditor` to npm and document the release process after confirming registry ownership and release credentials.
 
 ## Web UI
 

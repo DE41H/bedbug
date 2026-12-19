@@ -6,7 +6,7 @@
 
 - `0:00-0:20`: Tirion building part of Bedbug headless (`tirion-sessions/` prompt and run).
 - `0:20-0:35`: `config/bedbug.yaml` and target list.
-- `0:35-0:45`: Start a night run with `pnpm start run`.
+- `0:35-0:45`: Start a night run with `bb run`.
 - `0:45-1:15`: Omega workflow on one target: `containerize` and `inventory-docs` in parallel, then `probe` and `triage`.
 - `1:15-1:40`: Finding fixed by Tirion and draft PR opened.
 - `1:40-2:00`: SonarQube gate result and Bedbug marking the PR ready or reporting failure.

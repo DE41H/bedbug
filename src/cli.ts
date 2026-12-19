@@ -1,3 +1,7 @@
+#!/usr/bin/env node
+import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadConfig, loadSecrets } from "./config.ts";
 import { nightOf, runNight, type TargetResult } from "./daemon.ts";
@@ -8,6 +12,7 @@ import { buildMorningReport, createReport, deliverDiscord, renderMarkdown } from
 import { createServer, serve } from "./server.ts";
 
 export type Command =
+  | { command: "init" }
   | { command: "run" }
   | { command: "report"; night?: string; send: boolean }
   | { command: "ui"; port: number }
@@ -15,11 +20,12 @@ export type Command =
 
 export const defaultPort = 4848;
 const commands = [
+  ["init", "Create local config and secrets files in the current directory"],
   ["run", "Check every target for tonight, then print the Morning Report"],
   ["report [--night YYYY-MM-DD] [--send]", "Rebuild the report (default: latest night); --send posts it to Discord"],
   [`ui [--port ${defaultPort}]`, "Serve the web UI on 127.0.0.1"],
 ];
-export const usage = `Usage: pnpm start <command>\n\nCommands:\n${commands.map(([name = "", text = ""]) => `  ${name.padEnd(38)}${text}`).join("\n")}`;
+export const usage = `Usage: bb <command>\n\nCommands:\n${commands.map(([name = "", text = ""]) => `  ${name.padEnd(38)}${text}`).join("\n")}`;
 
 const options = {
   night: { type: "string" },
@@ -37,6 +43,7 @@ export function parseCli(argv: string[]): Command {
   const { positionals, values } = parsed;
   const [command, ...extra] = positionals;
   if (extra.length) return { command: "help", error: `Unexpected argument: ${extra.join(" ")}` };
+  if (command === "init") return { command };
   if (command === "run") return { command };
   if (command === "report") {
     if (values.night !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(values.night)) return { command: "help", error: "--night must be YYYY-MM-DD" };
@@ -50,6 +57,28 @@ export function parseCli(argv: string[]): Command {
 }
 
 const uiUrl = (port: number): string => `http://127.0.0.1:${port}`;
+
+function initializeProject(): number {
+  const configDir = join(process.cwd(), "config");
+  mkdirSync(configDir, { recursive: true });
+  const files = [
+    { source: new URL("../config/bedbug.example.yaml", import.meta.url), name: "bedbug.yaml" },
+    { source: new URL("../config/.env.example", import.meta.url), name: ".env" },
+    { source: new URL("../config/.gitignore.example", import.meta.url), name: ".gitignore" },
+  ];
+  for (const { source, name } of files) {
+    const destination = join(configDir, name);
+    if (existsSync(destination)) {
+      console.error(`${destination} already exists; leaving it unchanged.`);
+      continue;
+    }
+    copyFileSync(fileURLToPath(source), destination);
+    if (name === ".env") chmodSync(destination, 0o600);
+    console.log(`Created ${destination}`);
+  }
+  console.log("Edit config/bedbug.yaml and config/.env before running Bedbug.");
+  return 0;
+}
 
 async function publish(db: Db, night: string, send: boolean, discordWebhookUrl = loadSecrets().discordWebhookUrl): Promise<void> {
   const report = buildMorningReport(db, night);
@@ -82,6 +111,7 @@ async function run(): Promise<number> {
 
 async function main(argv: string[]): Promise<number> {
   const command = parseCli(argv);
+  if (command.command === "init") return initializeProject();
   if (command.command === "run") return run();
   if (command.command === "report") {
     const db = openDb();
