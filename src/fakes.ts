@@ -81,7 +81,7 @@ export function fakeNight(dir: string, db: Db, options: FakeOptions = {}) {
     config: {
       schedule: "0 2 * * *",
       model: "fake:model",
-      limits: { cpus: 1, memory: "1g", pids: 64, targetMinutes: 5 },
+      limits: { cpus: 1, memory: "1g", pids: 64, targetMinutes: 5, maxFixes: 3, tirionMinutes: 20, gateMinutes: 20 },
       targets: [{ name: "demo", git: "https://example.invalid/demo.git", branch: "main" }],
     },
     fix: async (triage) => {

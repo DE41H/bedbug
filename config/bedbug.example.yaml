@@ -5,6 +5,9 @@ limits:
   memory: 2g
   pids: 512
   targetMinutes: 60
+  maxFixes: 3
+  tirionMinutes: 20
+  gateMinutes: 20
 targets:
   - name: example-api
     git: https://github.com/your-org/example-api.git
@@ -12,3 +15,4 @@ targets:
     openapi: openapi.yaml
     docsPages:
       - /docs
+    sonarProject: your-org_example-api

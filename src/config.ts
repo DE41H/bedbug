@@ -12,6 +12,7 @@ const Target = z.strictObject({
   branch: text,
   openapi: text.optional(),
   docsPages: z.array(text).optional(),
+  sonarProject: text.optional(),
 });
 
 export const Config = z
@@ -23,6 +24,9 @@ export const Config = z
       memory: z.string().regex(/^\d+[kmg]?$/, "must be a size such as 2g"),
       pids: count,
       targetMinutes: count,
+      maxFixes: count.default(3),
+      tirionMinutes: count.default(20),
+      gateMinutes: count.default(20),
     }),
     targets: z
       .array(Target)

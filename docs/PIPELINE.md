@@ -87,30 +87,37 @@ As in cookbook recipe 41, an external cron entry runs `bedbug run` nightly. A ru
 
 ## Run log
 
-Every run appends timestamped JSONL lines (step start and finish, findings, effects, errors, resume events) to `runs/<YYYY-MM-DD>-<runId>.jsonl`. Night-wide events (the Podman check, skipped targets) go to `runs/<YYYY-MM-DD>-night.jsonl`. Step lines carry step ids and counts only, never payloads. `runs/` is committed: it is the hackathon's proof of a 6-hour unattended run. Never write secrets or tokens to it.
+Every run appends timestamped JSONL lines (step start and finish, findings, effects, errors, resume events) to `runs/<YYYY-MM-DD>-<runId>.jsonl`. Night-wide events (the Podman check, skipped targets) go to `runs/<YYYY-MM-DD>-night.jsonl`. Step lines carry step ids and counts only, never payloads; the one exception is the truncated `tirion pr watch` snapshot the fix step records while it waits for the SonarQube gate. `runs/` is committed: it is the hackathon's proof of a 6-hour unattended run. Never write secrets or tokens to it.
 
 ## Tirion
 
-The `fix` step supervises Tirion as a CLI worker, following cookbook recipe 52: `createShellSubagentProfile` with `CommandSubagentRunner`, a bounded timeout, and captured stdout and stderr. For each finding:
+`createFix` in `src/fixer.ts` builds the `fix` step. Its command runner and `fetch` are injectable, so tests run offline. It takes the triage items highest severity first, up to `limits.maxFixes`; the rest are `skipped`. Every draft item comes back in the `Triage` output, and one finding failing never stops the others.
 
-1. Create a worktree of the target repo on branch `bedbug/<key>`.
-2. Write the prompt (finding, evidence, reproduction) to a file.
-3. Run:
+For each item:
+
+1. Load the finding from SQLite (`findingByKey`). Anything not `confirmed` is `skipped`.
+2. Idempotency, under action key `pr:<key>`: a `done` action reuses its stored PR URL. Otherwise `gh pr list --repo <owner/repo> --head bedbug/<key> --state all` decides: an open PR is reused, a merged one is `skipped` ("already fixed"), and a closed one is `skipped` too. Only then is the intent recorded.
+3. Remove any stale worktree, then run `git -C pods/<target>/repo worktree add -B bedbug/<key> pods/<target>/worktrees/<key> origin/<branch>`. The prompt (title, severity, root cause, evidence, reproduction, plus instructions to make the smallest fix, add or update a test, touch nothing unrelated and not commit) goes to `pods/<target>/worktrees/<key>.prompt.md`, outside the worktree.
+4. Run Tirion with a `limits.tirionMinutes` timeout:
 
    ```sh
    tirion -C <worktree> --prompt @<prompt-file> --format jsonl --access workspace --prompt-permission-mode fail-on-ask
    ```
 
-`fail-on-ask` is required: an agent asking a question would stall the unattended run. The JSONL stream is parsed and kept as evidence.
+   It runs through `createShellSubagentProfile` and `CommandSubagentRunner` (cookbook recipe 52) on a `LocalSandbox` rooted at the worktree, with `inheritEnv: false`. The profile passes only `PATH`, `HOME`, `USER`, `LANG`, `TERM` and `XDG_*`, which is enough for Tirion's own sign-in and keeps Bedbug's secrets out. Stdout is appended to `runs/tirion/<runId>-<key>.jsonl`. Tirion is retried once, on timeout only. If it fails or leaves `git status` clean, the outcome is `tirion_failed`.
+5. `git add -A`, `git commit -m "Fix <title>"`, `git push --force-with-lease -u origin bedbug/<key>`, then `gh pr create --draft --base <branch> --head bedbug/<key>`. The PR body holds the evidence, reproduction and root cause, plus a note that Bedbug marks the PR ready only after the SonarQube gate passes. The URL is stored at once with `completeAction("pr:<key>", "done", url)`.
+6. Run the SonarQube gate (below).
+7. Remove the worktree with `git worktree remove --force` and delete the prompt file.
 
-Tirion does not open pull requests (`tirion pr` only has `watch`), so Bedbug commits, pushes and opens the PR with `gh pr create`. If Tirion fails twice, the finding stays report-only with the reason.
+`fail-on-ask` is required: an agent asking a question would stall the unattended run. Tirion does not open pull requests (`tirion pr` only has `watch`), so Bedbug commits, pushes and opens the PR itself. An unexpected error before a PR exists gives `skipped` with the error; after a PR exists it gives `pr_opened` with the error. `owner/repo` is parsed from the target's GitHub URL, in https or ssh form. `gh` gets `GITHUB_TOKEN` as `GH_TOKEN`, and git uses the host's credentials.
 
 ## SonarQube gate
 
-SonarQube Cloud analyses target repos on every PR. After opening a PR, Bedbug follows it with `tirion pr watch` for CI, review and mergeability state.
+SonarQube Cloud analyses target repos on every PR. The gate source is `gh pr checks <url> --json name,state,bucket,link`. Bedbug polls it every 30 s for up to `limits.gateMinutes`, looking for a check whose name matches `/sonar/i`. On each poll it also records `tirion pr watch --pr <url> --once --full --json` to the run log as a best-effort snapshot; a failed snapshot is logged and ignored.
 
-- If the quality gate fails, Bedbug feeds the reported issues back to Tirion once on the same branch.
-- If it still fails, the PR stays draft and the report says so.
+- Bucket `pass`: `gh pr ready <url>`, outcome `pr_ready`.
+- Bucket `fail` or `cancel`: if the target has a `sonarProject` and `SONAR_TOKEN` is set, Bedbug fetches `https://sonarcloud.io/api/issues/search?componentKeys=<project>&pullRequest=<number>&resolved=false` with a bearer token. It gives the issues to Tirion once in the same branch's worktree (recreated from `origin/bedbug/<key>` for a reused PR), commits "Fix SonarQube issues", pushes and waits again. A second failure, or no project or token, gives `gate_failed` with the check link, and the PR stays draft.
+- No Sonar check within the limit gives `pr_opened` ("no SonarQube check reported"); a check still pending gives `pr_opened` with its state.
 - A PR is marked ready for review only after the gate passes. Bedbug never merges.
 
 Bedbug's own repo keeps the event's quality gate green on `main`.

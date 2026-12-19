@@ -14,8 +14,8 @@ bedbug/
 │   ├── bedbug.example.yaml  # example config; local bedbug.yaml is ignored
 │   └── .env.example         # secret names; local .env is ignored
 ├── db/                      # ignored SQLite files and checkpoints
-├── pods/<repo>/             # ignored target checkouts and generated container files
-├── runs/                    # committed run logs, see PIPELINE.md
+├── pods/<repo>/             # ignored target checkouts, generated container files and fix worktrees
+├── runs/                    # committed run logs and Tirion transcripts (runs/tirion/), see PIPELINE.md
 ├── docs/
 ├── src/
 │   ├── cli.ts               # command entry point: run, ui, daemon
@@ -28,6 +28,7 @@ bedbug/
 │   ├── prober.ts            # API probes and docs checks
 │   ├── fetch.ts             # restricted egress client for documentation links
 │   ├── agents.ts            # Omega workflow, steps and schemas
+│   ├── fixer.ts             # fix step: Tirion, pull requests, SonarQube gate
 │   ├── fakes.ts             # offline fakes for workflow and daemon tests
 │   ├── reporter.ts          # Morning Report and Discord delivery
 │   └── server.ts            # Hono web UI
@@ -38,12 +39,12 @@ bedbug/
 
 One YAML file, `config/bedbug.yaml`:
 
-- `targets`: name, git URL, branch, optional OpenAPI path, optional docs pages to crawl.
+- `targets`: name, GitHub git URL (https or ssh), branch, optional OpenAPI path, optional docs pages to crawl, optional SonarCloud `sonarProject` key.
 - `schedule`: cron expression for the nightly run.
 - `model`: model used by agent steps.
-- `limits`: CPU, memory, pids and time per target.
+- `limits`: CPU, memory, pids and time per target (`targetMinutes`), plus optional fix limits: `maxFixes` per run (default 3), `tirionMinutes` per Tirion run (default 20) and `gateMinutes` to wait for SonarQube (default 20).
 
-Secrets live only in `config/.env`: `DISCORD_WEBHOOK_URL`, `GITHUB_TOKEN`, `SONAR_TOKEN` and the model provider key. There is no per-target config file.
+Secrets live only in `config/.env`: `DISCORD_WEBHOOK_URL`, `GITHUB_TOKEN`, `SONAR_TOKEN` and the model provider key. There is no per-target config file. The fix step gets secrets through `createFix` options: `GITHUB_TOKEN` goes to `gh` as `GH_TOKEN` and `SONAR_TOKEN` only to the SonarCloud API. Neither reaches Tirion or the run log.
 
 ## Dependencies
 

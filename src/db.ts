@@ -85,6 +85,7 @@ export function openDb(path = "db/bedbug.sqlite") {
        title = excluded.title, body = excluded.body, last_seen = excluded.last_seen`,
   );
   const selectFindings = db.prepare("SELECT body FROM findings WHERE run_id = ? ORDER BY key");
+  const selectFinding = db.prepare("SELECT body FROM findings WHERE key = ?");
   const insertIntent = db.prepare(
     "INSERT INTO actions (key, kind, status, updated_at) VALUES (?, ?, 'intent', ?) ON CONFLICT (key) DO NOTHING",
   );
@@ -120,6 +121,10 @@ export function openDb(path = "db/bedbug.sqlite") {
     },
     findingsForRun(runId: string): Finding[] {
       return (selectFindings.all(runId) as Pick<FindingRow, "body">[]).map((row) => JSON.parse(row.body) as Finding);
+    },
+    findingByKey(key: string): Finding | undefined {
+      const row = selectFinding.get(key) as Pick<FindingRow, "body"> | undefined;
+      return row ? (JSON.parse(row.body) as Finding) : undefined;
     },
     recordIntent(key: string, kind: ActionKind): void {
       insertIntent.run(key, kind, now());

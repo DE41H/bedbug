@@ -27,7 +27,7 @@ const plan: ContainerPlan = {
   services: [],
   risks: [],
 };
-const limits = { cpus: 2, memory: "2g", pids: 512, targetMinutes: 60 };
+const limits = { cpus: 2, memory: "2g", pids: 512, targetMinutes: 60, maxFixes: 3, tirionMinutes: 20, gateMinutes: 20 };
 
 test("names, labels and filters are derived from target and run id", () => {
   assert.equal(resourceName("demo", "r1"), "bedbug-demo-r1");

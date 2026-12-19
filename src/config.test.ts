@@ -19,6 +19,20 @@ test("loads the example config", () => {
   assert.deepEqual(config.targets[0]?.docsPages, ["/docs"]);
 });
 
+test("fills fix limits with defaults and keeps an optional sonarProject", () => {
+  const minimal = example.replace(/  (maxFixes|tirionMinutes|gateMinutes): \d+\n/g, "").replace(/    sonarProject: .*\n/, "");
+  const config = loadConfig(writeConfig(minimal));
+  assert.deepEqual(
+    [config.limits.maxFixes, config.limits.tirionMinutes, config.limits.gateMinutes, config.targets[0]?.sonarProject],
+    [3, 20, 20, undefined],
+  );
+  assert.equal(loadConfig("config/bedbug.example.yaml").targets[0]?.sonarProject, "your-org_example-api");
+});
+
+test("rejects a zero fix limit", () => {
+  assert.throws(() => loadConfig(writeConfig(example.replace("maxFixes: 3", "maxFixes: 0"))), /Invalid Config/);
+});
+
 test("rejects duplicate target names", () => {
   const duplicate = `${example}  - name: example-api\n    git: https://github.com/your-org/other.git\n    branch: main\n`;
   assert.throws(() => loadConfig(writeConfig(duplicate)), /unique/);

@@ -9,7 +9,17 @@ import { type ContainerPlan, isWithin, parse } from "./contracts.ts";
 export type Target = Config["targets"][number];
 export type Limits = Config["limits"];
 export type RunningPod = { pod: string; container: string; network: string; baseUrl: string };
-type Output = { stdout: string; stderr: string };
+export type Output = { stdout: string; stderr: string };
+
+export class CommandError extends Error {
+  readonly stdout: string;
+  readonly timedOut: boolean;
+  constructor(message: string, stdout: string, timedOut: boolean) {
+    super(message);
+    this.stdout = stdout;
+    this.timedOut = timedOut;
+  }
+}
 
 const idPattern = /^[a-z0-9][a-z0-9-]*$/;
 const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -36,15 +46,17 @@ const defaultIgnore = [".git", ".env*", "**/.env*", "*.pem", "**/*.pem", "*.key"
 
 export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-function execute(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<Output> {
+export function execute(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<Output> {
   return new Promise((done, fail) => {
     execFile(
       command,
       args,
       { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: "utf8", ...(env ? { env } : {}) },
       (error, stdout, stderr) => {
-        if (error) fail(new Error(`${command} ${args.join(" ")} failed: ${(stderr.trim() || error.message).slice(-2000)}`));
-        else done({ stdout, stderr });
+        if (error) {
+          const message = `${command} ${args.join(" ")} failed: ${(stderr.trim() || error.message).slice(-2000)}`;
+          fail(new CommandError(message, stdout, error.killed === true));
+        } else done({ stdout, stderr });
       },
     );
   });
