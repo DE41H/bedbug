@@ -28,6 +28,7 @@ bedbug/
 │   ├── prober.ts            # API probes and docs checks
 │   ├── fetch.ts             # restricted egress client for documentation links
 │   ├── agents.ts            # Omega workflow, steps and schemas
+│   ├── fakes.ts             # offline fakes for workflow and daemon tests
 │   ├── reporter.ts          # Morning Report and Discord delivery
 │   └── server.ts            # Hono web UI
 └── tirion-sessions/         # prompts given to Tirion, kept as build evidence

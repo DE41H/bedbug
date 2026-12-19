@@ -1,0 +1,94 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { type AgentWorkflowRunInput, type ModelProvider, SqliteWorkflowRunStore, createProviderFromModel } from "@future-agi/omega-core";
+import { type FixStep, type Operations, type ReportStep, buildWorkflow, operations, readCheckpoint } from "./agents.ts";
+import type { Config } from "./config.ts";
+import type { Db } from "./db.ts";
+import { errorMessage, type Target, workspaceDir } from "./pod.ts";
+import { createRunLog, type RunLog } from "./runlog.ts";
+
+export type NightOptions = {
+  config: Config;
+  db: Db;
+  fix: FixStep;
+  report: ReportStep;
+  provider?: ModelProvider;
+  operations?: Partial<Operations>;
+  home?: string;
+};
+export type TargetResult = { target: string; runId: string; status: "finished" | "failed" | "skipped" };
+
+const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+const pad = (value: number): string => String(value).padStart(2, "0");
+
+export const newRunId = (): string => Array.from(randomBytes(8), (byte) => alphabet[byte % alphabet.length]).join("");
+export const nightOf = (now: Date): string => `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+export async function runNight(options: NightOptions, now = new Date()): Promise<TargetResult[]> {
+  const { config, db, home = "." } = options;
+  const ops = { ...operations, ...options.operations };
+  const night = nightOf(now);
+  const runsDir = join(home, "runs");
+  const podsDir = join(home, "pods");
+  const checkpointsDir = join(home, "db", "checkpoints");
+  const nightLog = createRunLog("night", night, runsDir);
+  try {
+    nightLog.write("podman", { summary: await ops.checkPodman() });
+  } catch (error) {
+    nightLog.write("podman.failed", { error: errorMessage(error).slice(0, 500) });
+    throw error;
+  }
+  const provider = options.provider ?? createProviderFromModel(config.model);
+  mkdirSync(checkpointsDir, { recursive: true });
+  const store = await SqliteWorkflowRunStore.open(join(home, "db", "workflow-runs.sqlite"));
+
+  const runTarget = async (target: Target, runId: string, resume: boolean, log: RunLog): Promise<void> => {
+    const checkpointFile = join(checkpointsDir, `${runId}.json`);
+    db.startRun(runId, night, target.name);
+    const workspace = resume ? workspaceDir(target.name, podsDir) : await ops.checkout(target, podsDir);
+    const { workflow, runner } = buildWorkflow({ ...options, runId, night, target, workspace, log, provider, checkpointFile, operations: ops });
+    const input: AgentWorkflowRunInput = { input: { runId, night, target: target.name } };
+    const limited = { ...input, signal: AbortSignal.timeout(config.limits.targetMinutes * 60_000) };
+    let output;
+    if (resume) {
+      const checkpoint = readCheckpoint(checkpointFile);
+      log.write("resumed", { checkpoint: checkpoint.id, completed: checkpoint.completedNodeIds });
+      output = await runner.resume(workflow, limited, { checkpoint });
+    } else {
+      log.write("started", { target: target.name });
+      output = await runner.run(workflow, limited);
+    }
+    if (output.status !== "succeeded") throw new Error(`Workflow ${output.status}: ${JSON.stringify(output.output).slice(0, 500)}`);
+    await store.save({ workflow, input, run: output });
+    db.finishRun(runId, "finished");
+    rmSync(checkpointFile, { force: true });
+    log.write("finished");
+  };
+
+  const results: TargetResult[] = [];
+  try {
+    for (const target of config.targets) {
+      const existing = db.runFor(night, target.name);
+      if (existing?.status === "finished") {
+        nightLog.write("skipped", { target: target.name, runId: existing.id });
+        results.push({ target: target.name, runId: existing.id, status: "skipped" });
+        continue;
+      }
+      const resume = existing !== undefined && existsSync(join(checkpointsDir, `${existing.id}.json`));
+      const runId = resume ? existing.id : newRunId();
+      const log = createRunLog(runId, night, runsDir);
+      try {
+        await runTarget(target, runId, resume, log);
+        results.push({ target: target.name, runId, status: "finished" });
+      } catch (error) {
+        db.finishRun(runId, "failed");
+        log.write("failed", { error: errorMessage(error).slice(0, 500) });
+        results.push({ target: target.name, runId, status: "failed" });
+      }
+    }
+  } finally {
+    store.close();
+  }
+  return results;
+}

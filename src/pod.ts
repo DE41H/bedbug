@@ -91,8 +91,10 @@ export async function checkPodman(): Promise<string> {
   return assertPodmanInfo(JSON.parse(await podman(["info", "--format", "json"])), process.getuid?.());
 }
 
+export const workspaceDir = (target: string, root = "pods"): string => resolve(root, target, "repo");
+
 export async function checkout(target: Target, root = "pods"): Promise<string> {
-  const repo = resolve(root, target.name, "repo");
+  const repo = workspaceDir(target.name, root);
   mkdirSync(generatedDir(repo), { recursive: true });
   if (existsSync(join(repo, ".git"))) await git(["-C", repo, "fetch", "--prune", "origin"]);
   else await git(["clone", "--no-checkout", "--", target.git, repo]);
