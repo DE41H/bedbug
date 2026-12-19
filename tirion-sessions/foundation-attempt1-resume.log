@@ -1,0 +1,5 @@
+tirion: session sess_bea7fe4bddffb102
+tirion: provider retry 1, stream reconnect, retrying in 0s
+tirion: failed after 18s, no tool calls, claude-opus-5-5, 150,792 input and 120 output tokens, $0.15, session sess_bea7fe4bddffb102
+error: provider stream failed: Claude Code stopped before it answered · try again; gave up after 5 reconnect attempts over 16s; try again
+  next: retry it in the session with `tirion --resume sess_bea7fe4bddffb102`

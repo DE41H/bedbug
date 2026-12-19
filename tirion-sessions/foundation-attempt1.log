@@ -1,0 +1,12 @@
+tirion: session sess_bea7fe4bddffb102
+permission: shell, allowed once without asking
+tool: shell, cat package.json tsconfig.json config/bedbug.example.yaml config/.env.example mise.toml .gitignore; ls src runs db; git status --short; node --version
+permission: allowed once without asking
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command cat package.json tsconfig.json config/bedbug.example.yaml config/.env.example mise.toml .gitignore; ls src runs db; git status --short; node --version, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/sreyash/Documents/Projects/bedbug-wt/foundation/config/.env.example.
+tirion: provider retry 1, stream reconnect, retrying in 0s
+tirion: provider retry 1, stream reconnect, retrying in 0s
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: failed after 28s, 1 tool call running, claude-opus-5-5, 196,376 input and 670 output tokens, $0.24, session sess_bea7fe4bddffb102
+error: provider stream failed: Claude Code stopped before it answered · try again; gave up after 5 reconnect attempts over 14s; try again
+  next: retry it in the session with `tirion --resume sess_bea7fe4bddffb102`

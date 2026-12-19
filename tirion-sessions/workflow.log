@@ -1,0 +1,82 @@
+tirion: session sess_c8e97784daa55933
+tool: shell, git status --short; git log --oneline | head -5; ls src; cat package.json tsconfig.json; wc -l src/*.ts
+tool: shell, cat src/contracts.ts src/config.ts src/db.ts src/runlog.ts src/testing.ts src/pod.ts
+tool: shell, grep -n "^export\|^ [a-zA-Z]*(" src/prober.ts | head -50; sed -n 1,60p src/prober.ts; cat src/pod.test.ts src/db.test.ts src/runlog.test.ts
+tool: shell, sed -n 300,360p src/prober.ts; sed -n 515,598p src/prober.ts; grep -n "allowEgress\|egress" -r src docs config | head
+tool: shell, cd node_modules/@future-agi/omega-core/dist; ls; sed -n 730,800p framework.d.ts; sed -n 1050,1150p framework.d.ts
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -n "export declare function \(defineWorkflow\|inputStep\|agentStep\|toolStep\|outputStep\|workflowEdge\|agent\|tool\|structuredOutput\|createProviderFromModel\|workflowRunCheckpoint\)\b" *.d.ts; grep -n "interface DefineWorkflowOptions\|interface OmegaWorkflowStepOptions" framework.d.ts
+tool: read_slice
+tool: shell, cd node_modules/@future-agi/omega-core; ls; cat package.json | head -60 | grep -n "exports\|\"\./" ; ls -d examples* 2>/dev/null; find . -path ./node_modules -prune -o -name "*.mjs" -path "*cookbook*" -print | head
+tool: shell, cd node_modules/@future-agi/omega-core/dist; sed -n 215,260p workflow.d.ts; sed -n 415,520p workflow.d.ts
+tool: shell, cd node_modules/@future-agi/omega-core/dist; sed -n 600,720p workflow.d.ts; grep -n "class SqliteWorkflowRunStore" -A30 sqlite.d.ts | head -60
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -n "interface WorkflowRunCreate\b" -A25 workflow-runs.d.ts; grep -n "interface AgentWorkflowResumeOptions" -A15 workflow.d.ts; grep -n "interface AgentWorkflowRunOutput\b" -A30 *.d.ts | head -50; grep -n "interface AgentWorkflowCheckpoint\b" -A30 *.d.ts | head -40
+tool: shell, cd node_modules/@future-agi/omega-core/dist; sed -n 388,414p workflow.d.ts; grep -n "^export interface AgentWorkflowStepResult" -A40 workflow.d.ts | head -45
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -n "^export interface DefineAgentOptions" -A60 framework.d.ts | grep -v "^\S*-\s*\*" | head -60; grep -n "^export interface ToolDefinition\b" -A30 types.d.ts | head -40
+tool: shell, cd node_modules/@future-agi/omega-core/dist; sed -n 195,260p framework.d.ts | grep -v "^\s*\*"; grep -n "class OmegaRuntime\b" -A5 *.d.ts | head; grep -n "interface OmegaRuntimeOptions\|interface RuntimeOptions" *.d.ts | head; cat testing.d.ts | grep -n "export declare function"
+tool: shell, cd node_modules/@future-agi/omega-core/dist; sed -n 195,260p framework.d.ts | grep -v "^\s*\*"; grep -n "class OmegaRuntime\b" -A5 *.d.ts | head; grep -n "interface OmegaRuntimeOptions\|interface RuntimeOptions" *.d.ts | head; cat testing.d.ts | grep -n "export declare function", failed: exit 1
+tool: shell, cd node_modules/@future-agi/omega-core/dist; ls testing* ; grep -n "export declare function \(scriptedModel\|functionModel\|echoModel\)" -B3 -A3 *.d.ts | head -60; grep -n "readonly output?" framework.d.ts types.d.ts | head; grep -n "readonly providers?" -B2 -A8 runtime.d.ts | head -30
+tool: shell, cd node_modules/@future-agi/omega-core/dist; cat testing.d.ts | head -40; grep -n "export declare function" testing/scripted-model.d.ts; grep -n "class ProviderRegistry" -A15 *.d.ts | head -25; sed -n 255,300p framework.d.ts
+tool: shell, cd node_modules/@future-agi/omega-core/dist; sed -n 1,90p testing/scripted-model.d.ts | grep -v "^\s*\*\s*$"
+tool: write_file, /tmp/omega-exp/exp.ts
+tool: shell, mkdir -p .exp && cp /tmp/omega-exp/exp.ts .exp/exp.ts && node .exp/exp.ts 2>&1 | head -60
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -n "export interface OmegaWorkflow\b" -A25 framework.d.ts
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -n "export declare class ToolRegistry" -A12 *.d.ts | head -20
+tool: shell, sed -i 's/runner.run(wf, /runner.run(wf.workflow, /' .exp/exp.ts && node .exp/exp.ts 2>&1 | head -60
+tool: shell, cd .exp && python3 - <<'EOF' p='exp.ts';s=open(p).read() s=s.replace('const runner =','for (const x of wf.tools) runtime.tools.register(x);\nconsole.log("WF TOOLS", wf.tools.map(x=>x.name), wf.agents.length);\nconst runner =') open(p,'w').write(s) EOF node exp.ts 2>&1 | head -60
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -n "interface OmegaWorkflowEdgeOptions" -A40 framework.d.ts | grep -v "^\S*-\s*\*\s*$" | head -50; grep -n "export interface AgentWorkflowEdge\b" -A30 workflow*.d.ts | head -40
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -n "export type AgentWorkflowCondition\b\|export interface AgentWorkflowCondition\b" -A30 *.d.ts | head -60
+tool: write_file, .exp/exp2.ts
+tool: shell, cd .exp; node exp2.ts good 1 2>&1 | head -40; echo ======; node exp2.ts good 0 2>&1 | head -30; echo =====; node exp2.ts bad 0 2>&1 | head -30
+tool: shell, cd .exp; node exp2.ts good 1 state 2>&1 | grep STATE | head -1 | cut -c1-2500
+tool: shell, cd node_modules/@future-agi/omega-core/dist; sed -n 1790,1830p models.d.ts; sed -n 154,162p framework.d.ts
+tool: shell, cd node_modules/@future-agi/omega-core/dist; grep -o "type JsonValue\b\|type JsonObject\b\|ModelProvider\b\|AgentWorkflowStreamEvent\b\|AgentWorkflowCheckpoint\b\|AgentWorkflowRunOutput\b\|type AgentWorkflow\b\|ProviderRegistry\b" index.d.ts | sort | uniq -c; grep -n "AgentWorkflow," index.d.ts | head -3; grep -n "^export \* from" index.d.ts | head
+tool: apply_patch, src/pod.ts
+tool: write_file, src/agents.ts
+tool: shell, pnpm -s typecheck 2>&1 | head -30
+tool: shell, pnpm -s typecheck 2>&1 | head -30, failed: the write_file call before it in this response (call 1) failed, so this command was skipped: it would have checked the files that edit left unchanged; run it again once the edit applies
+tool: write_file, src/agents.ts, failed: expected_sha256 not provided and no read_slice snapshot found; call read_slice first for write_file
+tool: read_slice, src/agents.ts
+tool: read_slice, src/daemon.ts
+tool: write_file, src/agents.ts
+tool: shell, pnpm -s typecheck 2>&1 | head -30
+tool: write_file, src/daemon.ts
+tool: shell, pnpm -s typecheck 2>&1 | head -30
+tool: write_file, src/fakes.ts
+tool: write_file, src/agents.test.ts
+tool: shell, pnpm -s typecheck 2>&1 | head -30; node --test src/agents.test.ts 2>&1 | tail -40
+tool: apply_patch, src/agents.test.ts
+tool: shell, pnpm -s typecheck 2>&1 | head -30; node --test src/agents.test.ts src/daemon.test.ts 2>&1 | tail -40
+permission: shell, allowed once without asking
+tool: shell, rm -rf .exp /tmp/omega-exp && pnpm -s typecheck && pnpm -s test 2>&1 | tail -12; git status --short
+tool: apply_patch, docs/PIPELINE.md
+tool: apply_patch, docs/PIPELINE.md, failed: expected_sha256 not provided and no read_slice snapshot found; the lines around the match are under current_text, and an edit within them needs no read
+tool: apply_patch, docs/PIPELINE.md
+I've built the Omega workflow (`src/agents.ts`) and the nightly runner (`src/daemon.ts`), with tests and doc updates. `pnpm typecheck` passes, and `pnpm test` runs 32 tests: 31 pass, 0 fail, and 1 is skipped (the existing real-Podman test). Nothing is committed, as the task asked.
+
+**How joins work.** I checked this with a small test script before building on it:
+- A tool step with several incoming edges gets `{ inputs: [...] }`: each earlier step's raw output, in the order the edges are declared. Agent steps output `{ agentId, content }`, with the answer as a JSON string in `content`. Tool steps output `{ name, ok, content }`. `probe` picks out the `containerize` answer and the `inventory-docs` result by their shape, not their position.
+- Triage is skipped by edges: `probe → triage` only runs when `output.content.confirmedCount > 0`, and a `fallback` edge goes `probe → fix` otherwise, so the model is never called.
+- Triage reads only the confirmed findings through `inputFrom: "nodes.probe.content.confirmed"`.
+- **Omega does not check structured output inside a workflow.** It adds the JSON Schema to the agent's instructions but accepts any answer. Bedbug checks it in the next step with `parse`, which is how invalid model output fails the run. `docs/PIPELINE.md` said the opposite and is now corrected.
+
+**What else changed:**
+- **`src/pod.ts`:** a new exported `workspaceDir()`, so a resumed run can find its checkout without fetching again.
+- **`src/fakes.ts` (new):** offline fakes shared by both test files; it's listed in `docs/DESIGN.md`. The Podman calls, `inventoryDocs`, `checkout` and `checkPodman` can all be swapped out through `deps.operations`.
+- **`docs/PIPELINE.md`:** also documents `journal: false`, `db/checkpoints/<runId>.json`, `db/workflow-runs.sqlite`, when a run resumes, which steps retry, and the night-wide log.
+
+**Tests:**
+- `agents.test.ts` checks the step order, that `containerize` and `inventory-docs` run in the same superstep, that triage only sees confirmed findings, that unknown and duplicate triage keys are dropped, that triage is skipped when nothing is confirmed, that invalid or non-JSON model output fails validation, and that an unhealthy pod becomes a `blocked` finding with its logs.
+- `daemon.test.ts` is the pull-the-plug test: it kills the child process with `SIGKILL` while `fix` is blocked, then resumes. `containerize`, `inventory-docs`, `probe`, triage and `report` each ran once, `fix` ran twice, the run ended `finished`, and the checkpoint was deleted. It also checks that a finished night is skipped and that one failing target doesn't stop the next.
+
+**Assumptions I made:**
+- Target config has no egress setting, so pods always get an internal network (`allowEgress = false`).
+- A `failed` run is also resumed from its checkpoint on a rerun the same night, not only a `running` one. A failed run on an earlier night is not picked up by the next night.
+- Night-wide events (the Podman check, skipped targets) go to `runs/<night>-night.jsonl`. If the Podman check fails, it is logged and the whole night stops.
+- Each target run is cut off after `limits.targetMinutes`.
+- `inventory-docs` and `report` retry once (2 attempts, 5 s apart).
+- The `containerize` file tools also refuse `.env*` files, so secrets aren't sent to the model.
+- `report` returns a plain JSON object for now. Its exact shape is left to the later reporter task.
+
+**Not verified:** a real model or provider key, real Podman, and `inventoryDocs` running inside the workflow (it's faked in these tests, but has its own existing tests).
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: completed in 8m 59s, 47 tool calls, 11 files, claude-opus-5-5, 3,505,867 input and 57,416 output tokens, $2.98, session sess_c8e97784daa55933

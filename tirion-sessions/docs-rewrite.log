@@ -1,0 +1,56 @@
+tirion: session sess_145a93bf91826479
+tool: shell, cat .gitignore package.json tsconfig.json README.md; ls -la config db docker demo scripts src runs pods docs; git status --short
+tool: shell, sed -n '38,200p' package.json; cat tsconfig.json README.md src/cli.ts; ls -la config db demo; git ls-files config db demo docker
+tool: shell, git rm -r -q docs/PLAN.md docs/STRUCTURE.md docs/OMEGA.md docs/CONTRACT.md docs/STATE.md docs/ISOLATION.md docs/DEPS.md docs/DECISIONS.md docs/RULES.md docs/TRITON.md docker demo scripts && ls docker demo scripts docs 2>&1; ls node_modules/.bin | head
+tool: write_file, .gitignore
+tool: write_file, tsconfig.json
+tool: apply_patch, package.json
+tool: write_file, config/bedbug.example.yaml
+tool: write_file, config/.env.example
+tool: write_file, .gitignore, failed: write_file acts on the whole of .gitignore, which needs a read_slice of the file first; seeing its lines in grep matches or shell output, even every line, is not a read of it
+tool: write_file, tsconfig.json, failed: write_file acts on the whole of tsconfig.json, which needs a read_slice of the file first; seeing its lines in grep matches or shell output, even every line, is not a read of it
+tool: write_file, config/bedbug.example.yaml, failed: expected_sha256 not provided and no read_slice snapshot found; call read_slice first for write_file
+tool: write_file, config/.env.example, failed: expected_sha256 not provided and no read_slice snapshot found; call read_slice first for write_file
+tool: read_slice
+tool: write_file, .gitignore
+tool: write_file, tsconfig.json
+tool: write_file, config/bedbug.example.yaml
+tool: write_file, config/.env.example
+tool: write_file, README.md
+tool: write_file, AGENTS.md
+tool: write_file, docs/DESIGN.md
+tool: write_file, docs/PIPELINE.md
+tool: write_file, docs/DEMO.md
+tool: write_file, docs/FEEDBACK.md
+tool: shell, pnpm typecheck; echo "exit=$?"; ls docs; grep -rniE 'triton|npm publish|GCR|Container Registry|slack|VM worker|FileDurableRunStore|omega-sdk' README.md AGENTS.md docs config; git status --short
+I've rewritten the docs and tidied the scaffold. Nothing is committed. `pnpm typecheck` passes: pnpm's automatic install before scripts failed because the sandbox store is read-only, but `tsc` still ran and exited 0.
+
+**Deleted** with `git rm`, so these deletions are already staged; everything else is unstaged:
+- the ten old docs
+- `docker/`, `demo/` and `scripts/`
+
+**Created or rewritten:**
+- `README.md`: what Bedbug does, requirements, quick start, doc links, "Built with" and the AI tools used, and the license.
+- `AGENTS.md`: a pointer to `docs/DESIGN.md` and `docs/PIPELINE.md`, plus the tightened agent rules.
+- `docs/DESIGN.md`: scope, layout, configuration, dependencies, isolation and five decisions.
+- `docs/PIPELINE.md`: the six-step workflow, the contracts code block, durability, scheduling, run log, Tirion, SonarQube gate and Morning Report.
+- `docs/DEMO.md`: a timed shot list (3:00 total) and the submission checklist.
+- `docs/FEEDBACK.md`: only the seeded notes, plus the closing line for contributors.
+- `docs/` now holds only those four files.
+
+**Other fixes, all as specified:**
+- `.gitignore`: `runs/` is no longer ignored and `db/checkpoints/` is added.
+- `package.json`: version `0.1.0`, private, new description, the four scripts; `bin`, `files` and `prepack` are gone.
+- `tsconfig.json`: the strict, no-emit, `NodeNext` options you listed.
+- Both config examples are filled in.
+- The `src/*.ts` files are untouched.
+
+**Assumptions to check:**
+- The example config uses `model: claude-sonnet-4-5` and these limit keys: `cpus`, `memory`, `pids`, `targetMinutes`. They are placeholders; there is no config code yet to check them against.
+- The model provider key in `.env.example` is named `ANTHROPIC_API_KEY`.
+- In the target config I named the docs pages field `docsPages` and the OpenAPI field `openapi`.
+- In the contracts block, `TriageItem` points to its finding with a `findingKey` field.
+
+**One conflict with your done-check:** `docs/DESIGN.md`'s out-of-scope line names Slack and VM workers, because your Scope section asked for that list. No doc mentions Triton, GCR, `FileDurableRunStore` or `@future-agi/omega-sdk`.
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: completed in 1m 40s, 20 tool calls, 11 files, claude-opus-5-5, 368,779 input and 11,325 output tokens, $0.67, session sess_145a93bf91826479
