@@ -26,6 +26,7 @@ bedbug/
 │   ├── runlog.ts            # append-only JSONL run log in runs/
 │   ├── pod.ts               # Podman build, pod lifecycle, logs
 │   ├── prober.ts            # API probes and docs checks
+│   ├── fetch.ts             # restricted egress client for documentation links
 │   ├── agents.ts            # Omega workflow, steps and schemas
 │   ├── reporter.ts          # Morning Report and Discord delivery
 │   └── server.ts            # Hono web UI
@@ -68,13 +69,14 @@ Targets are the user's own repositories, so rootless Podman is defense in depth,
 - One pod and network per target, never shared with Bedbug.
 - No privileged mode, host namespaces, devices, Podman socket or host environment passthrough.
 - Drop capabilities, keep seccomp and SELinux, set `no-new-privileges`.
-- Mount the checkout read-only; keep generated files in a separate path.
+- No volume mounts: the code is baked into the image; generated container files live in `pods/<repo>/generated/`.
 - Set CPU, memory, pids and time limits.
 - Publish the API on `127.0.0.1` only, on an ephemeral port.
 - Use an internal network unless the target config allows egress.
 - Documentation URL checks reject loopback, private, link-local and metadata addresses after DNS resolution and on each redirect.
 - `.env` files and credentials never enter build contexts.
 - Remove only resources labelled for the run.
+- Stop pods before removing them.
 
 Tirion runs on the host in a git worktree of the target repo with its own shell sandbox. Inside containers without user namespaces it needs `--shell-sandbox best-effort`.
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
 
 export const CheckStatus = z.enum(["confirmed", "unverified", "blocked", "passed"]).describe("CheckStatus");
@@ -102,6 +103,11 @@ export type Triage = z.infer<typeof Triage>;
 
 export function findingKey(target: string, category: Finding["category"], location: string, signature: string): string {
   return createHash("sha256").update([target, category, location, signature].join("\0")).digest("hex").slice(0, 16);
+}
+
+export function isWithin(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel.split(sep)[0] !== ".." && !isAbsolute(rel);
 }
 
 export function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
