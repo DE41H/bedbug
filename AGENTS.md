@@ -1,0 +1,3 @@
+# Documentation
+
+Read @docs/PLAN.md and @docs/STRUCTURE.md for product scope and layout. Follow @docs/OMEGA.md and @docs/CONTRACT.md for agent responsibilities and typed handoffs, @docs/STATE.md for run durability and reconciliation, and @docs/ISOLATION.md for target security boundaries. Keep dependencies and decisions aligned with @docs/DEPS.md, @docs/DECISIONS.md, @docs/RULES.md, and @docs/TRITON.md.

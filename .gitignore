@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+config/.env
+bedbug.yaml
+config/bedbug.yaml
+db/*.sqlite*
+pods/*
+!pods/.gitkeep
+runs/*
+!runs/.gitkeep
+report.html
