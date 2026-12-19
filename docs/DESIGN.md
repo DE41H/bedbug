@@ -7,7 +7,7 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 - Runs overnight against the user's own API repositories, booting each in rootless Podman.
 - Probes the API, checks docs against the live API, and has Tirion open PRs for confirmed findings.
 - Marks PRs ready only after SonarQube passes; posts a Morning Report to Discord and the local web UI.
-- Packages the host-side CLI as the `bb` binary for the `bedbug-api-auditor` npm release.
+- Packages the host-side CLI as the `bb` binary for the `@de41h/bedbug` npm release.
 - Out of scope: Slack, email, standalone HTML files, hostile targets, VM workers, Redis/queues, blind fuzzing.
 
 ## Layout
