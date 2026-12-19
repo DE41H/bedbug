@@ -18,20 +18,20 @@ bedbug/
 ├── runs/                    # committed run logs and Tirion transcripts (runs/tirion/), see PIPELINE.md
 ├── docs/
 ├── src/
-│   ├── cli.ts               # command entry point: run, ui, daemon
+│   ├── cli.ts               # command entry point: run, report, ui
 │   ├── config.ts            # load and validate bedbug.yaml and .env
 │   ├── contracts.ts         # zod step contracts, finding keys, boundary parsing
 │   ├── db.ts                # SQLite schema and prepared statements
-│   ├── daemon.ts            # nightly tick, resume of unfinished runs
+│   ├── daemon.ts            # runNight: one night over all targets, resume of unfinished runs
 │   ├── runlog.ts            # append-only JSONL run log in runs/
 │   ├── pod.ts               # Podman build, pod lifecycle, logs
 │   ├── prober.ts            # API probes and docs checks
 │   ├── fetch.ts             # restricted egress client for documentation links
 │   ├── agents.ts            # Omega workflow, steps and schemas
 │   ├── fixer.ts             # fix step: Tirion, pull requests, SonarQube gate
-│   ├── fakes.ts             # offline fakes for workflow and daemon tests
-│   ├── reporter.ts          # Morning Report and Discord delivery
-│   └── server.ts            # Hono web UI
+│   ├── fakes.ts             # offline fakes and a seeded night for tests
+│   ├── reporter.ts          # report step, Morning Report, Markdown and Discord delivery
+│   └── server.ts            # Hono web UI on 127.0.0.1
 └── tirion-sessions/         # prompts given to Tirion, kept as build evidence
 ```
 
@@ -57,11 +57,21 @@ Runtime packages:
 - `yaml`: config.
 - `markdown-it`, `cheerio`: README and HTML parsing.
 - `@apidevtools/swagger-parser`: OpenAPI parsing.
-- `hono`: web UI.
+- `hono`, `@hono/node-server`: web UI and its Node HTTP server.
 
 Node built-ins cover HTTP (`fetch`), SQLite (`node:sqlite`), subprocesses for Podman, Tirion and `gh` (`node:child_process`), and CLI arguments (`node:util` `parseArgs`).
 
 Add each package only when the feature using it lands. Never install anything from the `@omega/*` npm scope: it belongs to an unrelated third party, even though Omega's cookbook uses that name internally.
+
+## Commands
+
+Run with `pnpm start <command>` (`node src/cli.ts`):
+
+- `run`: run tonight's workflow for every target, build the Morning Report, post it to Discord when `DISCORD_WEBHOOK_URL` is set (a delivery failure is logged and does not stop the run) and print it as Markdown. Exits 0 when every target finished or was skipped, 1 otherwise.
+- `report [--night YYYY-MM-DD] [--send]`: rebuild and print a night's report, by default the latest night with runs; `--send` posts it to Discord, still at most once per night.
+- `ui [--port 4848]`: serve the web UI on `127.0.0.1`.
+
+Anything else prints usage. There is no daemon: scheduling is an external cron entry.
 
 ## Isolation
 

@@ -1,7 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ActionKind, ActionStatus, CheckStatus, Finding, RunStatus, Severity } from "./contracts.ts";
+import type { ActionKind, ActionStatus, CheckStatus, Finding, Findings, RunStatus, Severity, Triage } from "./contracts.ts";
+
+export type ReportBody = { findings: Findings; triage: Triage };
 
 export type RunRow = {
   id: string;
@@ -61,6 +63,13 @@ CREATE TABLE IF NOT EXISTS actions (
   result TEXT,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reports (
+  run_id TEXT PRIMARY KEY,
+  night TEXT NOT NULL,
+  target TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 `;
 
 const now = () => new Date().toISOString();
@@ -91,6 +100,13 @@ export function openDb(path = "db/bedbug.sqlite") {
   );
   const updateAction = db.prepare("UPDATE actions SET status = ?, result = ?, updated_at = ? WHERE key = ?");
   const selectAction = db.prepare("SELECT * FROM actions WHERE key = ?");
+  const selectNightRuns = db.prepare("SELECT * FROM runs WHERE night = ? ORDER BY started_at, target");
+  const selectNights = db.prepare("SELECT DISTINCT night FROM runs ORDER BY night DESC");
+  const insertReport = db.prepare(
+    `INSERT INTO reports (run_id, night, target, body, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (run_id) DO UPDATE SET body = excluded.body, created_at = excluded.created_at`,
+  );
+  const selectReport = db.prepare("SELECT body FROM reports WHERE run_id = ?");
 
   return {
     startRun(id: string, night: string, target: string): void {
@@ -134,6 +150,19 @@ export function openDb(path = "db/bedbug.sqlite") {
     },
     getAction(key: string): ActionRow | undefined {
       return selectAction.get(key) as ActionRow | undefined;
+    },
+    runsForNight(night: string): RunRow[] {
+      return selectNightRuns.all(night) as RunRow[];
+    },
+    nights(): string[] {
+      return (selectNights.all() as Pick<RunRow, "night">[]).map((row) => row.night);
+    },
+    saveReport(runId: string, night: string, target: string, body: ReportBody): void {
+      insertReport.run(runId, night, target, JSON.stringify(body), now());
+    },
+    reportFor(runId: string): ReportBody | undefined {
+      const row = selectReport.get(runId) as { body: string } | undefined;
+      return row ? (JSON.parse(row.body) as ReportBody) : undefined;
     },
     close(): void {
       db.close();

@@ -77,17 +77,17 @@ Bedbug must survive having its plug pulled. It follows Omega cookbook recipe 39 
 
 Finished steps are restored from the checkpoint and not re-run. The step in flight at the crash re-runs, so every external effect is idempotent: before opening a PR or posting to Discord, record the intent in SQLite under the finding or action key, and check for an existing result (an open PR on branch `bedbug/<key>`, a posted message id) before retrying. Effects are at-least-once, never claimed exactly-once.
 
-Finished runs are saved with `SqliteWorkflowRunStore` in `db/workflow-runs.sqlite`. SQLite (`db/bedbug.sqlite`, `node:sqlite`, prepared statements) holds Bedbug's own records: targets, runs, findings and actions.
+Finished runs are saved with `SqliteWorkflowRunStore` in `db/workflow-runs.sqlite`. SQLite (`db/bedbug.sqlite`, `node:sqlite`, prepared statements) holds Bedbug's own records: runs, findings, actions and reports (`reports(run_id PRIMARY KEY, night, target, body, created_at)`, one row per run holding its `{ findings, triage }`).
 
 Retries: `inventory-docs` and `report` use Omega's `retry: { maxAttempts: 2, backoffMs: 5000 }`. A pod that fails to build, start or get healthy becomes one `blocked` api finding with the error and pod logs, not a failed run. Tirion is retried once, on timeout only.
 
 ## Scheduling
 
-As in cookbook recipe 41, an external cron entry runs `bedbug run` nightly. A run for a night that already finished is skipped; a failed night is retried. `bedbug daemon` is optional and only wraps the same tick.
+As in cookbook recipe 41, an external cron entry runs `pnpm start run` nightly. A run for a night that already finished is skipped; a failed night is retried. There is no daemon.
 
 ## Run log
 
-Every run appends timestamped JSONL lines (step start and finish, findings, effects, errors, resume events) to `runs/<YYYY-MM-DD>-<runId>.jsonl`. Night-wide events (the Podman check, skipped targets) go to `runs/<YYYY-MM-DD>-night.jsonl`. Step lines carry step ids and counts only, never payloads; the one exception is the truncated `tirion pr watch` snapshot the fix step records while it waits for the SonarQube gate. `runs/` is committed: it is the hackathon's proof of a 6-hour unattended run. Never write secrets or tokens to it.
+Every run appends timestamped JSONL lines (step start and finish, findings, effects, errors, resume events) to `runs/<YYYY-MM-DD>-<runId>.jsonl`. Podman cleanup errors are logged as `cleanup.failed`. Night-wide events (the Podman check, skipped targets) go to `runs/<YYYY-MM-DD>-night.jsonl`. Step lines carry step ids and counts only, never payloads; the one exception is the truncated `tirion pr watch` snapshot the fix step records while it waits for the SonarQube gate. `runs/` is committed: it is the hackathon's proof of a 6-hour unattended run. Never write secrets or tokens to it.
 
 ## Tirion
 
@@ -124,14 +124,23 @@ Bedbug's own repo keeps the event's quality gate green on `main`.
 
 ## Morning Report
 
-Written for a human at breakfast. It opens with one headline: what broke overnight and what got fixed. Then:
+Written for a human at breakfast, in `src/reporter.ts`.
 
-- API findings
-- Docs findings
-- PRs: ready, gate failed, Tirion failed
-- Checks that were blocked or unverified
-- What went wrong with Bedbug itself: crashes, resumes, skipped targets
+The `report` step (`createReport`) upserts the target's `{ findings, triage }` into the `reports` table under its run id, so a re-run after a crash is harmless, and returns counts by status, category and PR outcome.
 
-Each item has a copy-paste reproduction command or file location. The tone is honest, short and a little fun. The report never invents or upgrades findings.
+`buildMorningReport(db, night, runsDir)` builds a typed `MorningReport` only from SQLite and the night's run logs (`runs/<night>-*.jsonl`, including earlier attempts whose run id was replaced). A run without a stored report (a failed one) falls back to the findings recorded under its run id. `renderMarkdown` writes it as:
 
-Delivery: a Discord webhook message with the summary and top items, within Discord's limits, and the full report in the web UI (`bedbug ui`, Hono on `127.0.0.1`).
+- One headline sentence: how many targets, what was confirmed broken, what is ready for review, what failed the gate and how many runs did not finish.
+- Start and finish times, duration, and a table of targets with status (`finished`, `failed`, `unfinished`), start time, duration and counts (confirmed, unverified, blocked, passed), which is the coverage.
+- API findings and Docs findings: confirmed only, highest severity first, with the triage severity.
+- Pull requests: ready for review, SonarQube gate failed, Tirion could not fix, opened (still a draft) and skipped, each with its link, root cause and reason.
+- Blocked or unverified checks.
+- What went wrong with Bedbug: failed runs and steps with their error, resumes after an interruption, runs that never finished, Podman check failures, Podman cleanup errors and skipped targets.
+- A closing line picked deterministically from a short list, seeded by the night.
+
+Every finding shows its reproduction command or `file:line` in a code span. Empty sections say so in one line. Target-controlled text is Markdown-escaped. The report never invents, upgrades or hides findings: `unverified` and `blocked` checks only appear in their own section.
+
+Delivery:
+
+- Discord (`deliverDiscord`): one webhook message under 2000 characters with the headline, counts, top findings and PRs, and a link to the night in the web UI. It posts with `?wait=true` and `allowed_mentions: { parse: [] }`, under action key `discord:<night>`: a `done` action is never re-sent; otherwise the intent is recorded first and the returned message id stored, so a crash re-sends at most once. The webhook URL is never logged or put in errors.
+- Web UI (`pnpm start ui`, Hono on `127.0.0.1`, port 4848 by default): `GET /` lists nights newest first with their headline, `GET /night/<night>` renders the report as HTML and `GET /api/nights/<night>` returns the `MorningReport` JSON. Nights must be `YYYY-MM-DD` and have runs or log events, else 404. Markdown is rendered with `markdown-it` (`html: false`, `linkify: true`), with one inline stylesheet for light and dark mode, status labels in text as well as colour, and no client-side JavaScript or external assets.

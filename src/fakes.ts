@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { functionModel } from "@future-agi/omega-core/testing";
-import type { Finding } from "./contracts.ts";
+import type { Finding, Triage } from "./contracts.ts";
+import { createRunLog } from "./runlog.ts";
 import type { NightOptions } from "./daemon.ts";
 import type { Db } from "./db.ts";
 import type { Operations } from "./agents.ts";
@@ -27,6 +28,76 @@ export const count = (dir: string, name: string): number => {
   const file = join(dir, "counts", name);
   return existsSync(file) ? readFileSync(file, "utf8").length : 0;
 };
+
+const shopFindings: Finding[] = [
+  {
+    ...apiFinding,
+    reproduction: "curl -i http://127.0.0.1:8080/users",
+    evidence: [{ kind: "http", summary: "GET /users answered 500 Internal Server Error", request: { method: "GET", url: "/users" }, response: { status: 500 }, observedAt }],
+  },
+  {
+    key: "docsmissing",
+    category: "docs",
+    status: "confirmed",
+    severity: "low",
+    title: "README links to docs/setup_guide.md, which does not exist",
+    evidence: [{ kind: "file", summary: "docs/setup_guide.md is missing", location: "README.md:14", observedAt }],
+    reproduction: "README.md:14",
+  },
+  {
+    key: "linkdown",
+    category: "docs",
+    status: "unverified",
+    title: "Link <script>alert(1)</script> @everyone timed out",
+    evidence: [{ kind: "link", summary: "https://status.example.com timed out after 10 s", location: "README.md:30", observedAt }],
+    reproduction: "README.md:30",
+  },
+  ...["GET /health", "GET /users/1", "README anchors"].map((title, index): Finding => ({ key: `pass${index}`, category: "api", status: "passed", title, evidence: [] })),
+];
+
+const shopTriage: Triage = {
+  schemaVersion: 1,
+  runId: "shoprun1",
+  target: "shop-api",
+  items: [
+    { findingKey: "api500", severity: "high", rootCause: "The users handler throws on an empty table.", fix: { outcome: "pr_ready", prUrl: "https://github.com/acme/shop-api/pull/7" } },
+    {
+      findingKey: "docsmissing",
+      severity: "low",
+      rootCause: "The setup guide was renamed without updating the README.",
+      fix: { outcome: "gate_failed", prUrl: "https://github.com/acme/shop-api/pull/8", reason: "SonarQube quality gate failed (still failing after one round of fixes)" },
+    },
+  ],
+};
+
+export function seedNight(dir: string, db: Db): string {
+  const runsDir = join(dir, "runs");
+  const runLog = (runId: string, target: string, events: [string, Record<string, unknown>?][]): void => {
+    const log = createRunLog(runId, night, runsDir);
+    db.startRun(runId, night, target);
+    log.write("started", { target });
+    for (const [event, data] of events) log.write(event, data);
+  };
+  createRunLog("night", night, runsDir).write("podman", { summary: "podman 5.4 rootless" });
+
+  runLog("shoprun1", "shop-api", [["finished"]]);
+  for (const finding of shopFindings) db.upsertFinding("shoprun1", "shop-api", finding);
+  db.saveReport("shoprun1", night, "shop-api", { findings: { schemaVersion: 1, runId: "shoprun1", target: "shop-api", findings: shopFindings }, triage: shopTriage });
+  db.finishRun("shoprun1", "finished");
+
+  runLog("blogrun2", "blog-api", [["failed", { error: "git clone failed: repository not found" }]]);
+  db.finishRun("blogrun2", "failed");
+
+  runLog("authrun3", "auth-api", [["resumed", { checkpoint: "cp1", completed: ["input", "containerize", "inventory-docs", "probe"] }], ["finished"]]);
+  const passed: Finding = { key: "authok", category: "api", status: "passed", title: "POST /login", evidence: [] };
+  db.upsertFinding("authrun3", "auth-api", passed);
+  db.saveReport("authrun3", night, "auth-api", {
+    findings: { schemaVersion: 1, runId: "authrun3", target: "auth-api", findings: [passed] },
+    triage: { schemaVersion: 1, runId: "authrun3", target: "auth-api", items: [] },
+  });
+  db.finishRun("authrun3", "finished");
+  return runsDir;
+}
 
 export function fakeNight(dir: string, db: Db, options: FakeOptions = {}) {
   mkdirSync(join(dir, "counts"), { recursive: true });

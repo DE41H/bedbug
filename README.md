@@ -2,7 +2,7 @@
 
 Bedbug checks your API repositories overnight. For each target it boots the API in a rootless Podman pod, probes it, and checks its README, HTML and OpenAPI docs against the running API. Confirmed findings go to Tirion, which fixes them in pull requests that only become ready once the SonarQube quality gate passes. In the morning you get a short report in Discord and a local web UI.
 
-Status: design and scaffold; the pipeline is being built during the Night Shift hackathon, so the commands below are not wired up yet.
+Status: built during the Night Shift hackathon.
 
 ## Requirements
 
@@ -18,11 +18,18 @@ Status: design and scaffold; the pipeline is being built during the Night Shift 
 pnpm install
 cp config/bedbug.example.yaml config/bedbug.yaml
 cp config/.env.example config/.env
-pnpm start run
-pnpm start ui
+pnpm start run                          # check every target now and print the Morning Report
+pnpm start report --night 2026-12-19    # rebuild a night's report; add --send to post it to Discord
+pnpm start ui                           # web UI on http://127.0.0.1:4848
 ```
 
 Edit `config/bedbug.yaml` to list your targets and fill in the secrets in `config/.env` before running.
+
+To run nightly, add a cron entry:
+
+```cron
+0 1 * * * cd /path/to/bedbug && pnpm start run >> runs/cron.log 2>&1
+```
 
 ## Docs
 

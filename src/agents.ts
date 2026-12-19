@@ -177,9 +177,14 @@ export function buildWorkflow(deps: WorkflowDeps) {
     return parse(Findings, { ...envelope, findings: [...inventory.checks, finding] });
   };
 
+  const cleanUp = async (): Promise<void> => {
+    const errors = await ops.cleanup(runId);
+    if (errors.length) log.write("cleanup.failed", { step: "probe", errors: errors.map((error) => error.slice(0, 300)) });
+  };
+
   const probe = async (plan: ContainerPlan, inventory: DocsInventory): Promise<Findings> => {
     const { container } = podArgs(plan, config.limits, runId, false);
-    await ops.cleanup(runId);
+    await cleanUp();
     try {
       let baseUrl: string;
       try {
@@ -191,7 +196,7 @@ export function buildWorkflow(deps: WorkflowDeps) {
       }
       return await ops.probeApi({ runId, target: target.name, baseUrl, workspace, inventory, logs: () => ops.podLogs(container) });
     } finally {
-      await ops.cleanup(runId);
+      await cleanUp();
     }
   };
 
