@@ -28,7 +28,6 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 - `src/fetch.ts`: Restricted-egress HTTP client for documentation links.
 - `src/agents.ts`: Omega workflow, steps, and schemas.
 - `src/fixer.ts`: Fix step orchestrating Tirion, pull requests, and the SonarQube gate.
-- `src/fakes.ts`: Offline fakes and seeded night fixture for tests.
 - `src/reporter.ts`: Report step, Morning Report builder, Markdown, and Discord delivery.
 - `src/server.ts`: Hono web UI bound to `127.0.0.1`.
 
