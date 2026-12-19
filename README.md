@@ -1,5 +1,47 @@
 # Bedbug
 
-Bedbug is an overnight API reliability and documentation checker. It runs targets in isolated Podman environments, verifies API and documentation behavior, and produces a morning report.
+Bedbug checks your API repositories overnight. For each target it boots the API in a rootless Podman pod, probes it, and checks its README, HTML and OpenAPI docs against the running API. Confirmed findings go to Tirion, which fixes them in pull requests that only become ready once the SonarQube quality gate passes. In the morning you get a short report in Discord and a local web UI.
 
-The CLI and runtime modules are scaffolds; the documented workflow is not fully implemented yet. Start with [the plan](docs/PLAN.md), [agent workflow](docs/OMEGA.md), [state and recovery design](docs/STATE.md), [handoff contracts](docs/CONTRACT.md), and [Podman isolation](docs/ISOLATION.md).
+Status: design and scaffold; the pipeline is being built during the Night Shift hackathon, so the commands below are not wired up yet.
+
+## Requirements
+
+- Node.js >= 22.18 and pnpm
+- Rootless Podman
+- Tirion
+- GitHub CLI (`gh`)
+- A SonarQube Cloud project for each target repository
+
+## Quick start
+
+```sh
+pnpm install
+cp config/bedbug.example.yaml config/bedbug.yaml
+cp config/.env.example config/.env
+pnpm start run
+pnpm start ui
+```
+
+Edit `config/bedbug.yaml` to list your targets and fill in the secrets in `config/.env` before running.
+
+## Docs
+
+- [Design](docs/DESIGN.md): scope, layout, configuration, dependencies, isolation, decisions
+- [Pipeline](docs/PIPELINE.md): Omega workflow, contracts, durability, Tirion, SonarQube, Morning Report
+- [Demo](docs/DEMO.md): demo video shot list and submission checklist
+- [Feedback](docs/FEEDBACK.md): notes on Tirion and Omega
+
+## Built with
+
+- **Tirion**: the main build tool; each task runs headless in its own git worktree.
+- **Omega** (`@future-agi/omega-core`): the agent runtime.
+- **SonarQube Cloud**: the quality gate on `main` and on fix pull requests.
+
+AI tools used:
+
+- Tirion with Claude models through its Claude provider.
+- Claude Code for planning, reviewing Tirion's output, and writing Tirion prompts.
+
+## License
+
+Apache-2.0

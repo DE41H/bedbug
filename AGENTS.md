@@ -1,3 +1,17 @@
-# Documentation
+# Agents
 
-Read @docs/PLAN.md and @docs/STRUCTURE.md for product scope and layout. Follow @docs/OMEGA.md and @docs/CONTRACT.md for agent responsibilities and typed handoffs, @docs/STATE.md for run durability and reconciliation, and @docs/ISOLATION.md for target security boundaries. Keep dependencies and decisions aligned with @docs/DEPS.md, @docs/DECISIONS.md, @docs/RULES.md, and @docs/TRITON.md.
+Read @docs/DESIGN.md and @docs/PIPELINE.md before changing code.
+
+## Rules
+
+- No comments in code.
+- Keep code DRY.
+- Use clear, self-explanatory names.
+- Write minimal, performant code.
+- Use strict TypeScript types.
+- Never add AI co-author lines to commits.
+- Write short, accurate commit messages.
+- Do every task in its own git worktree on `task/<slug>` from `main`, then merge it back into `main`.
+- Add focused tests for behaviour and crash recovery.
+- Keep the docs accurate when behaviour, dependencies, configuration or layout change.
+- Tirion is the main build tool.

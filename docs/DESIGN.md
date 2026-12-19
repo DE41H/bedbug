@@ -1,0 +1,86 @@
+# Design
+
+## Scope
+
+Bedbug runs overnight against a list of the user's own API repositories. For each target it boots the API in a rootless Podman pod, probes it, checks its docs against the running API, has Tirion fix confirmed findings in pull requests that only become mergeable once SonarQube passes, and writes a Morning Report to Discord and a local web UI.
+
+Out of scope: npm or container-registry publishing, Slack, email, a standalone HTML report file, hostile or untrusted targets, VM workers, Redis or job queues, blind fuzzing.
+
+## Layout
+
+```text
+bedbug/
+├── config/
+│   ├── bedbug.example.yaml  # example config; local bedbug.yaml is ignored
+│   └── .env.example         # secret names; local .env is ignored
+├── db/                      # ignored SQLite files and checkpoints
+├── pods/<repo>/             # ignored target checkouts and generated container files
+├── runs/                    # committed run logs, see PIPELINE.md
+├── docs/
+├── src/
+│   ├── cli.ts               # command entry point: run, ui, daemon
+│   ├── config.ts            # load and validate bedbug.yaml and .env
+│   ├── db.ts                # SQLite schema and prepared statements
+│   ├── daemon.ts            # nightly tick, resume of unfinished runs
+│   ├── pod.ts               # Podman build, pod lifecycle, logs
+│   ├── prober.ts            # API probes and docs checks
+│   ├── agents.ts            # Omega workflow, steps and schemas
+│   ├── reporter.ts          # Morning Report and Discord delivery
+│   └── server.ts            # Hono web UI
+└── tirion-sessions/         # prompts given to Tirion, kept as build evidence
+```
+
+## Configuration
+
+One YAML file, `config/bedbug.yaml`:
+
+- `targets`: name, git URL, branch, optional OpenAPI path, optional docs pages to crawl.
+- `schedule`: cron expression for the nightly run.
+- `model`: model used by agent steps.
+- `limits`: CPU, memory, pids and time per target.
+
+Secrets live only in `config/.env`: `DISCORD_WEBHOOK_URL`, `GITHUB_TOKEN`, `SONAR_TOKEN` and the model provider key. There is no per-target config file.
+
+## Dependencies
+
+Node >= 22.18 runs `src/*.ts` directly with built-in type stripping; `tsc` only typechecks.
+
+Runtime packages:
+
+- `@future-agi/omega-core`: agent workflow and runner.
+- `zod`: handoff schemas.
+- `yaml`: config.
+- `markdown-it`, `cheerio`: README and HTML parsing.
+- `@apidevtools/swagger-parser`: OpenAPI parsing.
+- `hono`: web UI.
+
+Node built-ins cover HTTP (`fetch`), SQLite (`node:sqlite`), subprocesses for Podman, Tirion and `gh` (`node:child_process`), and CLI arguments (`node:util` `parseArgs`).
+
+Add each package only when the feature using it lands. Never install anything from the `@omega/*` npm scope: it belongs to an unrelated third party, even though Omega's cookbook uses that name internally.
+
+## Isolation
+
+Targets are the user's own repositories, so rootless Podman is defense in depth, not a boundary against hostile code.
+
+- Fail if Podman is running as root.
+- One pod and network per target, never shared with Bedbug.
+- No privileged mode, host namespaces, devices, Podman socket or host environment passthrough.
+- Drop capabilities, keep seccomp and SELinux, set `no-new-privileges`.
+- Mount the checkout read-only; keep generated files in a separate path.
+- Set CPU, memory, pids and time limits.
+- Publish the API on `127.0.0.1` only, on an ephemeral port.
+- Use an internal network unless the target config allows egress.
+- Documentation URL checks reject loopback, private, link-local and metadata addresses after DNS resolution and on each redirect.
+- `.env` files and credentials never enter build contexts.
+- Remove only resources labelled for the run.
+
+Tirion runs on the host in a git worktree of the target repo with its own shell sandbox. Inside containers without user namespaces it needs `--shell-sandbox best-effort`.
+
+## Decisions
+
+- **Omega for orchestration, SQLite for records.** Omega runs the workflow and recovers it after a crash. SQLite holds Bedbug's own targets, runs, findings and actions.
+- **Deterministic checks first.** Links, files, anchors, HTTP status and OpenAPI comparisons are checked in code. Models are used only where judgement is needed: containerizing and triage.
+- **Only confirmed findings reach Tirion.** `unverified` and `blocked` checks are reported, never fixed.
+- **Bedbug never merges.** It marks a PR ready for review only after the SonarQube gate passes.
+- **Two outputs.** A Discord webhook message and the local web UI.
+- **License.** Apache-2.0.
