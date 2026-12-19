@@ -8,14 +8,14 @@ import type { Config, Secrets } from "./config.ts";
 import { type Finding, Severity, Triage, type TriageItem, parse } from "./contracts.ts";
 import { CommandError, errorMessage, execute, type Output } from "./pod.ts";
 
-export type RunOptions = { timeoutMs: number; cwd?: string; env?: Record<string, string> };
+export type RunOptions = { timeoutMs: number; cwd?: string; env?: Record<string, string>; signal?: AbortSignal };
 export type CommandRunner = (command: string, args: string[], options: RunOptions) => Promise<Output>;
 export type FixOptions = {
   config: Config;
   secrets: Secrets;
   run?: CommandRunner;
   fetch?: typeof fetch;
-  sleep?: (ms: number) => Promise<unknown>;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
   runsDir?: string;
 };
 
@@ -42,6 +42,7 @@ type Check = z.infer<typeof Checks>[number];
 type SonarIssue = z.infer<typeof SonarIssues>["issues"][number];
 
 const pollMs = 30_000;
+const overLimit = (maxFixes: number): string => `over the limit of ${maxFixes} fixes per run`;
 const commandTimeoutMs = 120_000;
 const gitTimeoutMs = 600_000;
 const tirionEnvNames = new Set(["PATH", "HOME", "USER", "LANG", "TERM"]);
@@ -58,10 +59,10 @@ const tirionEnv = (): Record<string, string> =>
     ),
   );
 
-async function runTirion(args: string[], { timeoutMs, cwd = process.cwd() }: RunOptions): Promise<Output> {
+async function runTirion(args: string[], { timeoutMs, cwd = process.cwd(), signal }: RunOptions): Promise<Output> {
   const profile = createShellSubagentProfile({ id: "tirion", name: "tirion", command: "tirion", args, env: tirionEnv(), timeoutMs });
   const sandbox = new LocalSandbox({ mode: "local", root: cwd, timeoutMs, inheritEnv: false });
-  const result = await new CommandSubagentRunner().run({ task: args.join(" "), profile, sandbox, stdin: "", timeoutMs });
+  const result = await new CommandSubagentRunner().run({ task: args.join(" "), profile, sandbox, stdin: "", timeoutMs, ...(signal ? { signal } : {}) });
   if (result.status === "succeeded") return { stdout: result.stdout, stderr: result.stderr };
   throw new CommandError(`tirion ${result.status}: ${result.stderr.trim().slice(-2000)}`, result.stdout, result.timedOut);
 }
@@ -69,7 +70,7 @@ async function runTirion(args: string[], { timeoutMs, cwd = process.cwd() }: Run
 export const defaultRunner: CommandRunner = (command, args, options) =>
   command === "tirion"
     ? runTirion(args, options)
-    : execute(command, args, options.timeoutMs, options.env ? { ...process.env, ...options.env } : undefined);
+    : execute(command, args, options.timeoutMs, options.env ? { ...process.env, ...options.env } : undefined, options.signal);
 
 export function repoSlug(git: string): string {
   const match = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(git);
@@ -141,19 +142,26 @@ export function createFix(options: FixOptions): FixStep {
   const { config, secrets } = options;
   const run = options.run ?? defaultRunner;
   const fetcher = options.fetch ?? fetch;
-  const sleep = options.sleep ?? delay;
+  const sleep = options.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
   const runsDir = options.runsDir ?? "runs";
   const { maxFixes, tirionMinutes, gateMinutes } = config.limits;
-  const ghOptions: RunOptions = { timeoutMs: commandTimeoutMs, ...(secrets.githubToken ? { env: { GH_TOKEN: secrets.githubToken } } : {}) };
-  const gh = async (args: string[]): Promise<string> => (await run("gh", args, ghOptions)).stdout;
-  const git = async (args: string[]): Promise<string> => (await run("git", args, { timeoutMs: gitTimeoutMs })).stdout;
+  const tirionMs = tirionMinutes * 60_000;
+  const gateMs = gateMinutes * 60_000;
+  const ghEnv = secrets.githubToken ? { env: { GH_TOKEN: secrets.githubToken } } : {};
+  const runGit = async (args: string[], signal?: AbortSignal): Promise<string> =>
+    (await run("git", args, { timeoutMs: gitTimeoutMs, ...(signal ? { signal } : {}) })).stdout;
 
   return async (triage, context) => {
-    const { db, log, workspace } = context;
+    const { db, log, workspace, signal, deadline } = context;
     const worktrees = resolve(dirname(workspace), "worktrees");
+    const remaining = (): number => deadline - Date.now();
+    const gh = async (args: string[]): Promise<string> => (await run("gh", args, { timeoutMs: commandTimeoutMs, signal, ...ghEnv })).stdout;
+    const git = (args: string[]): Promise<string> => runGit(args, signal);
+    const removeWorktree = (job: Job): Promise<string> => runGit(["-C", workspace, "worktree", "remove", "--force", job.worktree]).catch(() => "");
+    let newPrs = 0;
 
     const addWorktree = async (job: Job, base: string): Promise<void> => {
-      await git(["-C", workspace, "worktree", "remove", "--force", job.worktree]).catch(() => "");
+      await removeWorktree(job);
       rmSync(job.worktree, { recursive: true, force: true });
       await git(["-C", workspace, "worktree", "prune"]);
       mkdirSync(worktrees, { recursive: true });
@@ -166,14 +174,17 @@ export function createFix(options: FixOptions): FixStep {
       const args = ["-C", job.worktree, "--prompt", `@${job.promptFile}`, "--format", "jsonl", "--access", "workspace", "--prompt-permission-mode", "fail-on-ask"];
       for (let attempt = 1; ; attempt++) {
         try {
-          appendFileSync(job.transcript, (await run("tirion", args, { timeoutMs: tirionMinutes * 60_000, cwd: job.worktree })).stdout);
+          const timeoutMs = Math.max(1, Math.min(tirionMs, remaining()));
+          appendFileSync(job.transcript, (await run("tirion", args, { timeoutMs, cwd: job.worktree, signal })).stdout);
           return undefined;
         } catch (error) {
+          signal.throwIfAborted();
           const timedOut = error instanceof CommandError && error.timedOut;
           if (error instanceof CommandError) appendFileSync(job.transcript, error.stdout);
           log.write("tirion.failed", { step: "fix", findingKey: job.key, attempt, timedOut });
-          if (timedOut && attempt < 2) continue;
-          return timedOut ? `timed out after ${tirionMinutes} min, twice` : truncate(errorMessage(error), 500);
+          if (timedOut && attempt < 2 && remaining() >= tirionMs) continue;
+          if (!timedOut) return truncate(errorMessage(error), 500);
+          return attempt < 2 ? "timed out with too little of this target's budget left to retry" : `timed out after ${tirionMinutes} min, twice`;
         }
       }
     };
@@ -199,7 +210,7 @@ export function createFix(options: FixOptions): FixStep {
 
     const snapshot = async (job: Job, url: string): Promise<void> => {
       try {
-        const { stdout } = await run("tirion", ["pr", "watch", "--pr", url, "--once", "--full", "--json"], { timeoutMs: commandTimeoutMs });
+        const { stdout } = await run("tirion", ["pr", "watch", "--pr", url, "--once", "--full", "--json"], { timeoutMs: commandTimeoutMs, signal });
         log.write("gate.snapshot", { step: "fix", findingKey: job.key, snapshot: truncate(stdout.trim(), 4000) });
       } catch (error) {
         log.write("gate.snapshot.failed", { step: "fix", findingKey: job.key, error: truncate(errorMessage(error), 500) });
@@ -207,14 +218,14 @@ export function createFix(options: FixOptions): FixStep {
     };
 
     const waitForSonar = async (job: Job, url: string): Promise<Check | undefined> => {
+      const polls = Math.floor(Math.min(gateMs, remaining()) / pollMs);
       let latest: Check | undefined;
-      for (let poll = 0; poll < (gateMinutes * 60_000) / pollMs; poll++) {
-        await sleep(pollMs);
+      for (let poll = 0; ; poll++) {
         await snapshot(job, url);
         latest = (await checks(url)).find((check) => /sonar/i.test(check.name)) ?? latest;
-        if (latest && doneBuckets.has(latest.bucket)) return latest;
+        if ((latest && doneBuckets.has(latest.bucket)) || poll >= polls) return latest;
+        await sleep(pollMs, signal);
       }
-      return latest;
     };
 
     const sonarIssues = async (project: string, token: string, url: string): Promise<SonarIssue[]> => {
@@ -222,7 +233,7 @@ export function createFix(options: FixOptions): FixStep {
       if (!pullRequest) throw new Error(`No pull request number in ${url}`);
       const api = new URL("https://sonarcloud.io/api/issues/search");
       api.search = new URLSearchParams({ componentKeys: project, pullRequest, resolved: "false" }).toString();
-      const response = await fetcher(api, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+      const response = await fetcher(api, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
       if (!response.ok) throw new Error(`SonarCloud issues request failed with ${response.status}`);
       return parse(SonarIssues, await response.json()).issues;
     };
@@ -285,6 +296,11 @@ export function createFix(options: FixOptions): FixStep {
         if (prs.some((pr) => pr.state === "MERGED")) return skipped("already fixed");
         const open = prs.find((pr) => pr.state === "OPEN");
         if (!open && prs.length) return skipped("an earlier Bedbug pull request was closed without merging");
+        if (!open) {
+          if (newPrs >= maxFixes) return skipped(overLimit(maxFixes));
+          if (remaining() < tirionMs + gateMs) return skipped("not enough time left in this target's budget");
+          newPrs++;
+        }
         db.recordIntent(actionKey, "pr");
         const opened = open?.url ?? (await openPr(job, finding, item));
         if (typeof opened !== "string") {
@@ -316,15 +332,16 @@ export function createFix(options: FixOptions): FixStep {
         const reason = truncate(errorMessage(error), 500);
         return job.prUrl ? { outcome: "pr_opened", prUrl: job.prUrl, reason } : skipped(`error: ${reason}`);
       } finally {
-        if (job.hasWorktree) await git(["-C", workspace, "worktree", "remove", "--force", job.worktree]).catch(() => "");
+        if (job.hasWorktree) await removeWorktree(job);
         rmSync(job.promptFile, { force: true });
       }
     };
 
     const ranked = [...triage.items].sort((a, b) => rank(b.severity) - rank(a.severity));
     const items: TriageItem[] = [];
-    for (const [index, item] of ranked.entries()) {
-      const fix = index < maxFixes ? await attempt(item) : skipped(`over the limit of ${maxFixes} fixes per run`);
+    for (const item of ranked) {
+      signal.throwIfAborted();
+      const fix = await attempt(item);
       log.write("fix.outcome", { step: "fix", findingKey: item.findingKey, outcome: fix.outcome });
       items.push({ ...item, fix });
     }

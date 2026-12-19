@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { parse } from "./contracts.ts";
@@ -11,14 +12,14 @@ const Target = z.strictObject({
   git: text,
   branch: text,
   openapi: text.optional(),
-  docsPages: z.array(text).optional(),
   sonarProject: text.optional(),
+  egress: z.boolean().default(false),
 });
 
 export const Config = z
   .strictObject({
-    schedule: text,
     model: text,
+    uiUrl: z.url().default("http://127.0.0.1:4848"),
     limits: z.strictObject({
       cpus: z.number().positive(),
       memory: z.string().regex(/^\d+[kmg]?$/, "must be a size such as 2g"),
@@ -49,11 +50,17 @@ export function loadConfig(path = "config/bedbug.yaml"): Config {
 }
 
 export function loadSecrets(path = "config/.env"): Secrets {
-  if (existsSync(path)) process.loadEnvFile(path);
-  return Object.fromEntries(
+  const file = existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : {};
+  const secretVariables = new Set<string>(Object.values(secretNames));
+  const secrets = Object.fromEntries(
     Object.entries(secretNames).flatMap(([name, variable]) => {
-      const value = process.env[variable];
+      const value = file[variable] || process.env[variable];
       return value ? [[name, value]] : [];
     }),
   );
+  for (const variable of secretVariables) delete process.env[variable];
+  for (const [variable, value] of Object.entries(file)) {
+    if (!secretVariables.has(variable) && value !== undefined && process.env[variable] === undefined) process.env[variable] = value;
+  }
+  return secrets;
 }

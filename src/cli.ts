@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -95,11 +95,11 @@ async function upgrade(): Promise<number> {
   }
 }
 
-async function publish(db: Db, night: string, send: boolean, discordWebhookUrl = loadSecrets().discordWebhookUrl): Promise<void> {
+async function publish(db: Db, night: string, send: boolean, reportUrl: string, discordWebhookUrl = loadSecrets().discordWebhookUrl): Promise<void> {
   const report = buildMorningReport(db, night);
   if (send && discordWebhookUrl) {
     try {
-      const { sent } = await deliverDiscord(report, { webhookUrl: discordWebhookUrl, db, uiUrl: uiUrl(defaultPort) });
+      const { sent } = await deliverDiscord(report, { webhookUrl: discordWebhookUrl, db, uiUrl: reportUrl });
       console.error(sent ? "Posted the Morning Report to Discord." : "Discord already has this night's report.");
     } catch (error) {
       console.error(`Discord delivery failed: ${errorMessage(error)}`);
@@ -108,20 +108,58 @@ async function publish(db: Db, night: string, send: boolean, discordWebhookUrl =
   process.stdout.write(renderMarkdown(report));
 }
 
-async function run(): Promise<number> {
-  const config = loadConfig();
-  const secrets = loadSecrets();
-  const db = openDb();
-  const now = new Date();
-  let results: TargetResult[] = [];
+const lockPath = join("db", "run.lock");
+
+const errorCode = (error: unknown): unknown => (error instanceof Error && "code" in error ? error.code : undefined);
+
+function isAlive(pid: number): boolean {
   try {
-    results = await runNight({ config, db, fix: createFix({ config, secrets }), report: createReport() }, now);
+    process.kill(pid, 0);
+    return true;
   } catch (error) {
-    console.error(`Bedbug run failed: ${errorMessage(error)}`);
+    return errorCode(error) === "EPERM";
   }
-  await publish(db, nightOf(now), Boolean(secrets.discordWebhookUrl), secrets.discordWebhookUrl);
-  db.close();
-  return results.length && results.every((result) => result.status !== "failed") ? 0 : 1;
+}
+
+function acquireLock(): boolean {
+  mkdirSync("db", { recursive: true });
+  for (;;) {
+    try {
+      const file = openSync(lockPath, "wx");
+      writeSync(file, String(process.pid));
+      closeSync(file);
+      return true;
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") throw error;
+      const pid = Number(readFileSync(lockPath, "utf8").trim());
+      if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) {
+        console.error(`another bb run is already running (pid ${pid})`);
+        return false;
+      }
+      rmSync(lockPath, { force: true });
+    }
+  }
+}
+
+async function run(): Promise<number> {
+  if (!acquireLock()) return 1;
+  try {
+    const config = loadConfig();
+    const secrets = loadSecrets();
+    const db = openDb();
+    const now = new Date();
+    let results: TargetResult[] = [];
+    try {
+      results = await runNight({ config, db, fix: createFix({ config, secrets }), report: createReport() }, now);
+    } catch (error) {
+      console.error(`Bedbug run failed: ${errorMessage(error)}`);
+    }
+    await publish(db, nightOf(now), Boolean(secrets.discordWebhookUrl), config.uiUrl, secrets.discordWebhookUrl);
+    db.close();
+    return results.length && results.every((result) => result.status !== "failed") ? 0 : 1;
+  } finally {
+    rmSync(lockPath, { force: true });
+  }
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -136,7 +174,7 @@ async function main(argv: string[]): Promise<number> {
       console.error("No runs recorded yet.");
       return 1;
     }
-    await publish(db, night, command.send);
+    await publish(db, night, command.send, loadConfig().uiUrl);
     db.close();
     return 0;
   }

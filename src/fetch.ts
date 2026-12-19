@@ -1,5 +1,7 @@
-import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { lookup } from "node:dns";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 
 export type FetchResult =
   | { ok: true; status: number; finalUrl: string }
@@ -43,14 +45,41 @@ const isPublic = (address: string): boolean => !isBlockedAddress(address);
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const maxRedirects = 5;
 
-async function refusal(url: URL, isAllowed: (address: string) => boolean): Promise<string | undefined> {
+type Hop = { status: number; location: string | undefined };
+
+class RefusedError extends Error {}
+
+function refusal(url: URL, isAllowed: (address: string) => boolean): string | undefined {
   if (url.protocol !== "http:" && url.protocol !== "https:") return `scheme ${url.protocol} not allowed`;
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addresses = isIP(host) ? [host] : (await lookup(host, { all: true })).map((entry) => entry.address);
-  const denied = addresses.find((address) => !isAllowed(address));
-  if (denied !== undefined) return `${host} resolves to disallowed address ${denied}`;
-  if (addresses.length === 0) return `${host} did not resolve`;
+  if (isIP(host) && !isAllowed(host)) return `${host} resolves to disallowed address ${host}`;
   return undefined;
+}
+
+const checkedLookup =
+  (isAllowed: (address: string) => boolean): LookupFunction =>
+  (hostname, options, callback) => {
+    lookup(hostname, { all: true }, (error, addresses) => {
+      if (error) return callback(error, "");
+      const denied = addresses.find((entry) => !isAllowed(entry.address));
+      const first = addresses[0];
+      if (denied) return callback(new RefusedError(`${hostname} resolves to disallowed address ${denied.address}`), "");
+      if (!first) return callback(new RefusedError(`${hostname} did not resolve`), "");
+      if (options.all) callback(null, addresses);
+      else callback(null, first.address, first.family);
+    });
+  };
+
+function requestHop(url: URL, method: SafeFetchOptions["method"], signal: AbortSignal, checked: LookupFunction): Promise<Hop> {
+  return new Promise((done, fail) => {
+    const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+    const request = send(url, { method, signal, lookup: checked, headers: { "user-agent": "bedbug", accept: "*/*" } }, (response) => {
+      response.destroy();
+      done({ status: response.statusCode ?? 0, location: response.headers.location });
+    });
+    request.on("error", fail);
+    request.end();
+  });
 }
 
 export async function safeFetch(
@@ -65,20 +94,18 @@ export async function safeFetch(
   } catch {
     return { ok: false, reason: "failed", detail: "invalid URL", finalUrl: input };
   }
+  const checked = checkedLookup(isAllowed);
   try {
     for (let hop = 0; hop <= maxRedirects; hop++) {
-      const refused = await refusal(url, isAllowed);
+      const refused = refusal(url, isAllowed);
       if (refused) return { ok: false, reason: "refused", detail: refused, finalUrl: url.href };
-      const response = await fetch(url, { method, redirect: "manual", signal });
-      await response.body?.cancel();
-      const location = response.headers.get("location");
-      if (!redirectStatuses.has(response.status) || location === null) {
-        return { ok: true, status: response.status, finalUrl: url.href };
-      }
+      const { status, location } = await requestHop(url, method, signal, checked);
+      if (!redirectStatuses.has(status) || location === undefined) return { ok: true, status, finalUrl: url.href };
       url = new URL(location, url);
     }
     return { ok: false, reason: "failed", detail: `more than ${maxRedirects} redirects`, finalUrl: url.href };
   } catch (error) {
+    if (error instanceof RefusedError) return { ok: false, reason: "refused", detail: error.message, finalUrl: url.href };
     const timedOut = signal.aborted;
     return {
       ok: false,

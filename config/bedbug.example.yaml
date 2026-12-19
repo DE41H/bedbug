@@ -1,10 +1,10 @@
-schedule: "0 1 * * *"
 model: anthropic:claude-sonnet-5-5
+uiUrl: http://127.0.0.1:4848
 limits:
   cpus: 2
   memory: 2g
   pids: 512
-  targetMinutes: 60
+  targetMinutes: 120
   maxFixes: 3
   tirionMinutes: 20
   gateMinutes: 20
@@ -13,6 +13,5 @@ targets:
     git: https://github.com/your-org/example-api.git
     branch: main
     openapi: openapi.yaml
-    docsPages:
-      - /docs
     sonarProject: your-org_example-api
+    egress: false

@@ -37,7 +37,8 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 - `bb upgrade`: Install the latest published `@de41h/bedbug` version globally using npm.
 - `bb run`: Check all targets now and print the Morning Report.
 - `bb report --night YYYY-MM-DD`: Rebuild a night's report; add `--send` to post to Discord.
-- `bb ui`: Start the local web UI on `http://127.0.0.1:4848`.
+- `bb ui`: Start the local web UI on `http://127.0.0.1:4848`; set `uiUrl` in `config/bedbug.yaml` when the Discord link should point elsewhere.
+- Only one `bb run` runs at a time; a second one exits 1 while `db/run.lock` names a live pid.
 
 ## Scheduling
 

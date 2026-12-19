@@ -12,7 +12,7 @@ import {
   Findings,
   type Severity,
   findingKey,
-  isWithin,
+  isRealWithin,
   parse,
 } from "./contracts.ts";
 import { type FetchResult, safeFetch } from "./fetch.ts";
@@ -37,6 +37,7 @@ export type ProbeInput = {
   workspace: string;
   inventory: DocsInventory;
   logs: () => Promise<string>;
+  signal?: AbortSignal;
 };
 
 const skippedDirs = new Set(["node_modules", ".git", "dist", "build", "vendor"]);
@@ -260,7 +261,7 @@ function curlCommands({ line, content }: Block): { line: number; raw: string }[]
 function findOpenapi(root: string, configured?: string): string | undefined {
   return (configured ? [configured] : openapiCandidates).find((candidate) => {
     const path = resolve(root, candidate);
-    return isWithin(root, path) && existsSync(path);
+    return isRealWithin(root, path) && existsSync(path);
   });
 }
 
@@ -279,7 +280,7 @@ function checkLocalLink(target: string, root: string, link: Link, anchorsOf: (pa
   const resolved =
     path === "" ? resolve(root, link.sourceFile) : resolve(root, path.startsWith("/") ? "." : dirname(link.sourceFile), path.replace(/^\/+/, ""));
   const signature = `${link.kind}:${link.url}`;
-  if (!isWithin(root, resolved)) {
+  if (!isRealWithin(root, resolved)) {
     return docsFinding(target, link, "blocked", `Link points outside the repository: ${link.url}`, signature, evidence);
   }
   if (!existsSync(resolved)) {
@@ -490,13 +491,14 @@ function curlReproduction({ method, path, body }: Request): string {
   return [`curl -i -X ${method} ${url}`, ...(body === undefined ? [] : [`-H 'content-type: application/json' -d ${quote(body)}`])].join(" ");
 }
 
-async function send(baseUrl: string, { method, path, body }: Request): Promise<Outcome> {
+async function send(baseUrl: string, { method, path, body }: Request, signal?: AbortSignal): Promise<Outcome> {
   const contentType = body === undefined ? undefined : /^\s*[[{]/.test(body) ? "application/json" : "application/x-www-form-urlencoded";
+  const timeout = AbortSignal.timeout(requestTimeoutMs);
   try {
     const response = await fetch(`${baseUrl}${path}`, {
       method,
       redirect: "manual",
-      signal: AbortSignal.timeout(requestTimeoutMs),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       ...(body === undefined || contentType === undefined ? {} : { body, headers: { "content-type": contentType } }),
     });
     return { kind: "response", status: response.status, excerpt: method === "HEAD" ? "" : (await response.text()).slice(0, 500) };
@@ -515,11 +517,11 @@ function localBaseUrl(baseUrl: string): string {
 
 async function loadSpec(root: string, openapiPath: string): Promise<OpenApi> {
   const path = resolve(root, openapiPath);
-  if (!isWithin(root, path)) throw new Error(`${openapiPath} is outside the workspace`);
+  if (!isRealWithin(root, path)) throw new Error(`${openapiPath} is outside the workspace`);
   return parse(OpenApi, await SwaggerParser.dereference(path));
 }
 
-export async function probeApi({ runId, target, baseUrl, workspace, inventory, logs }: ProbeInput): Promise<Findings> {
+export async function probeApi({ runId, target, baseUrl, workspace, inventory, logs, signal }: ProbeInput): Promise<Findings> {
   const base = localBaseUrl(baseUrl);
   const root = resolve(workspace);
   const findings: Finding[] = [...inventory.checks];
@@ -566,7 +568,9 @@ export async function probeApi({ runId, target, baseUrl, workspace, inventory, l
   }
   probes.sort((a, b) => Number(a.method !== "GET") - Number(b.method !== "GET"));
   for (const probe of probes) {
-    const outcome = await send(base, probe);
+    signal?.throwIfAborted();
+    const outcome = await send(base, probe, signal);
+    signal?.throwIfAborted();
     const verdict = verdictFor(probe, outcome);
     const evidence: Evidence[] = [
       {
