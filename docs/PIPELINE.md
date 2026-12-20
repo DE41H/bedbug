@@ -56,7 +56,7 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 
 ## Tirion
 
-- `createFix` in `src/fixer.ts` injects the command runner and `fetch` for offline tests.
+- `createFix` in `src/fixer.ts` runs the fix step; its prompts live in `src/prompts.ts`.
 - Processes triage items highest severity first; only new PR attempts count against `limits.maxFixes` (later new items are `skipped`), while items with an existing PR always go through the gate.
 - Skips a new Tirion fix with `not enough time left in this target's budget` when less than `tirionMinutes + gateMinutes` remains before the target's deadline.
 - Verifies `findingByKey` is `confirmed`; non-confirmed items are `skipped`.
@@ -85,6 +85,6 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 - `buildMorningReport(db, night, runsDir)` builds `MorningReport` strictly from SQLite and `runs/<night>-*.jsonl` (falling back to recorded findings for runs without a report row).
 - `renderMarkdown` outputs: headline, timing/coverage table, confirmed API findings, confirmed Docs findings, PR outcomes, blocked/unverified checks, Bedbug errors/resumes/skips, and a deterministic closing line.
 - Times render in the host's local time zone; reproduction commands and `file:line` locations render in code spans; target-controlled text is Markdown-escaped; empty sections note emptiness in one line.
-- Discord (`deliverDiscord`): links to `uiUrl`; one message per night under 2000 chars with `allowed_mentions: { parse: [] }` under action key `discord:<night>`: posted once with `?wait=true`, then edited by later runs or `bb report --send` with `PATCH <webhook>/messages/<id>` (keeping the webhook query); a second message is posted only when the edit returns 404 (first message deleted); other edit failures throw without marking the action failed; never leaks the webhook URL.
+- Discord (`deliverDiscord` in `src/discord.ts`): links to `uiUrl`; one message per night under 2000 chars with `allowed_mentions: { parse: [] }` under action key `discord:<night>`: posted once with `?wait=true`, then edited by later runs or `bb report --send` with `PATCH <webhook>/messages/<id>` (keeping the webhook query); a second message is posted only when the edit returns 404 (first message deleted); other edit failures throw without marking the action failed; never leaks the webhook URL.
 - Web UI (`bb ui`, default port 4848 on `127.0.0.1`): rejects requests whose `Host` is not allowed with 403; `GET /` lists nights (headlines for the 30 most recent, plain links for older ones), `GET /night/<night>` renders HTML via `markdown-it` (`html: false`, `linkify: true`), `GET /api/nights/<night>` returns JSON (404 on invalid/missing night).
 - Inline light/dark stylesheet only; no client-side JavaScript or external assets.

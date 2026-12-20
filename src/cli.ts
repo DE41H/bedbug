@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadConfig, loadSecrets } from "./config.ts";
-import { nightOf, runNight, type TargetResult } from "./daemon.ts";
 import { openDb, type Db } from "./db.ts";
+import { deliverDiscord } from "./discord.ts";
+import { errorMessage, execute } from "./exec.ts";
 import { createFix } from "./fixer.ts";
-import { errorMessage, execute } from "./pod.ts";
-import { buildMorningReport, createReport, deliverDiscord, renderMarkdown } from "./reporter.ts";
+import { acquireLock, releaseLock } from "./lock.ts";
+import { nightOf, runNight, type TargetResult } from "./night.ts";
+import { buildMorningReport, createReport, renderMarkdown } from "./reporter.ts";
 import { createServer, serve } from "./server.ts";
 
 type Command =
@@ -59,8 +61,6 @@ function parseCli(argv: string[]): Command {
   return { command: "help", ...(command ? { error: `Unknown command: ${command}` } : {}) };
 }
 
-const uiUrl = (port: number): string => `http://127.0.0.1:${port}`;
-
 function initializeProject(): number {
   const configDir = join(process.cwd(), "config");
   mkdirSync(configDir, { recursive: true });
@@ -100,71 +100,13 @@ async function publish(db: Db, night: string, send: boolean, reportUrl: string, 
   const report = buildMorningReport(db, night);
   if (send && discordWebhookUrl) {
     try {
-      const { action } = await deliverDiscord(report, { webhookUrl: discordWebhookUrl, db, uiUrl: reportUrl });
+      const action = await deliverDiscord(report, { webhookUrl: discordWebhookUrl, db, uiUrl: reportUrl });
       console.error(action === "posted" ? "Posted the Morning Report to Discord." : "Updated this night's Morning Report on Discord.");
     } catch (error) {
       console.error(`Discord delivery failed: ${errorMessage(error)}`);
     }
   } else if (send) console.error("DISCORD_WEBHOOK_URL is not set; skipping Discord.");
   process.stdout.write(renderMarkdown(report));
-}
-
-const lockPath = join("db", "run.lock");
-
-const errorCode = (error: unknown): unknown => (error instanceof Error && "code" in error ? error.code : undefined);
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return errorCode(error) === "EPERM";
-  }
-}
-
-function readBootId(): string {
-  try {
-    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  } catch {
-    return "";
-  }
-}
-
-function readLock(): string | undefined {
-  try {
-    return readFileSync(lockPath, "utf8");
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-function acquireLock(): boolean {
-  mkdirSync("db", { recursive: true });
-  const bootId = readBootId();
-  const tempPath = `${lockPath}.${process.pid}`;
-  writeFileSync(tempPath, `${process.pid} ${bootId}`);
-  try {
-    for (;;) {
-      try {
-        linkSync(tempPath, lockPath);
-        return true;
-      } catch (error) {
-        if (errorCode(error) !== "EEXIST") throw error;
-      }
-      const content = readLock();
-      if (content === undefined) continue;
-      const [pidText = "", lockBootId = ""] = content.trim().split(" ");
-      const pid = Number(pidText);
-      if (lockBootId === bootId && Number.isInteger(pid) && pid > 0 && isAlive(pid)) {
-        console.error(`another bb run is already running (pid ${pid})`);
-        return false;
-      }
-      rmSync(lockPath, { force: true });
-    }
-  } finally {
-    rmSync(tempPath, { force: true });
-  }
 }
 
 async function run(): Promise<number> {
@@ -184,7 +126,7 @@ async function run(): Promise<number> {
     db.close();
     return results.length && results.every((result) => result.status !== "failed") ? 0 : 1;
   } finally {
-    rmSync(lockPath, { force: true });
+    releaseLock();
   }
 }
 
@@ -211,7 +153,7 @@ async function main(argv: string[]): Promise<number> {
   if (command.command === "ui") {
     const allowedHosts = [`127.0.0.1:${command.port}`, `localhost:${command.port}`, new URL(loadConfig().uiUrl).host];
     serve(createServer(openDb(), allowedHosts), command.port);
-    console.log(`Bedbug UI on ${uiUrl(command.port)}`);
+    console.log(`Bedbug UI on http://127.0.0.1:${command.port}`);
     return 0;
   }
   if (command.error) console.error(command.error);

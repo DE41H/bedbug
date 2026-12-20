@@ -2,6 +2,7 @@ import { lookup } from "node:dns";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
+import { errorMessage } from "./exec.ts";
 
 export type FetchResult =
   | { ok: true; status: number; finalUrl: string }
@@ -41,7 +42,6 @@ function isBlockedAddress(address: string): boolean {
   return blocked.check(address, family === 4 ? "ipv4" : "ipv6");
 }
 
-const isPublic = (address: string): boolean => !isBlockedAddress(address);
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const maxRedirects = 5;
 
@@ -49,31 +49,29 @@ type Hop = { status: number; location: string | undefined };
 
 class RefusedError extends Error {}
 
-function refusal(url: URL, isAllowed: (address: string) => boolean): string | undefined {
+function refusal(url: URL): string | undefined {
   if (url.protocol !== "http:" && url.protocol !== "https:") return `scheme ${url.protocol} not allowed`;
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(host) && !isAllowed(host)) return `${host} resolves to disallowed address ${host}`;
+  if (isIP(host) && isBlockedAddress(host)) return `${host} resolves to disallowed address ${host}`;
   return undefined;
 }
 
-const checkedLookup =
-  (isAllowed: (address: string) => boolean): LookupFunction =>
-  (hostname, options, callback) => {
-    lookup(hostname, { all: true }, (error, addresses) => {
-      if (error) return callback(error, "");
-      const denied = addresses.find((entry) => !isAllowed(entry.address));
-      const first = addresses[0];
-      if (denied) return callback(new RefusedError(`${hostname} resolves to disallowed address ${denied.address}`), "");
-      if (!first) return callback(new RefusedError(`${hostname} did not resolve`), "");
-      if (options.all) callback(null, addresses);
-      else callback(null, first.address, first.family);
-    });
-  };
+const checkedLookup: LookupFunction = (hostname, options, callback) => {
+  lookup(hostname, { all: true }, (error, addresses) => {
+    if (error) return callback(error, "");
+    const denied = addresses.find((entry) => isBlockedAddress(entry.address));
+    const first = addresses[0];
+    if (denied) return callback(new RefusedError(`${hostname} resolves to disallowed address ${denied.address}`), "");
+    if (!first) return callback(new RefusedError(`${hostname} did not resolve`), "");
+    if (options.all) callback(null, addresses);
+    else callback(null, first.address, first.family);
+  });
+};
 
-function requestHop(url: URL, method: SafeFetchOptions["method"], signal: AbortSignal, checked: LookupFunction): Promise<Hop> {
+function requestHop(url: URL, method: SafeFetchOptions["method"], signal: AbortSignal): Promise<Hop> {
   return new Promise((done, fail) => {
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
-    const request = send(url, { method, signal, lookup: checked, headers: { "user-agent": "bedbug", accept: "*/*" } }, (response) => {
+    const request = send(url, { method, signal, lookup: checkedLookup, headers: { "user-agent": "bedbug", accept: "*/*" } }, (response) => {
       response.destroy();
       done({ status: response.statusCode ?? 0, location: response.headers.location });
     });
@@ -82,11 +80,7 @@ function requestHop(url: URL, method: SafeFetchOptions["method"], signal: AbortS
   });
 }
 
-export async function safeFetch(
-  input: string,
-  { method, timeoutMs }: SafeFetchOptions,
-  isAllowed: (address: string) => boolean = isPublic,
-): Promise<FetchResult> {
+export async function safeFetch(input: string, { method, timeoutMs }: SafeFetchOptions): Promise<FetchResult> {
   const signal = AbortSignal.timeout(timeoutMs);
   let url: URL;
   try {
@@ -94,12 +88,11 @@ export async function safeFetch(
   } catch {
     return { ok: false, reason: "failed", detail: "invalid URL", finalUrl: input };
   }
-  const checked = checkedLookup(isAllowed);
   try {
     for (let hop = 0; hop <= maxRedirects; hop++) {
-      const refused = refusal(url, isAllowed);
+      const refused = refusal(url);
       if (refused) return { ok: false, reason: "refused", detail: refused, finalUrl: url.href };
-      const { status, location } = await requestHop(url, method, signal, checked);
+      const { status, location } = await requestHop(url, method, signal);
       if (!redirectStatuses.has(status) || location === undefined) return { ok: true, status, finalUrl: url.href };
       url = new URL(location, url);
     }
@@ -110,7 +103,7 @@ export async function safeFetch(
     return {
       ok: false,
       reason: timedOut ? "timeout" : "failed",
-      detail: timedOut ? `timed out after ${timeoutMs} ms` : error instanceof Error ? error.message : String(error),
+      detail: timedOut ? `timed out after ${timeoutMs} ms` : errorMessage(error),
       finalUrl: url.href,
     };
   }

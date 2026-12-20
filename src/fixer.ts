@@ -1,23 +1,16 @@
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CommandSubagentRunner, LocalSandbox, createShellSubagentProfile } from "@future-agi/omega-core";
 import { z } from "zod";
 import type { FixStep, TriageDraftItem } from "./agents.ts";
 import { type Config, repoSlug, type Secrets } from "./config.ts";
-import { type Finding, Severity, Triage, type TriageItem, parse } from "./contracts.ts";
-import { CommandError, errorMessage, execute, type Output } from "./pod.ts";
+import { clip, type Finding, parse, parseJson, severityRank, Triage, type TriageItem } from "./contracts.ts";
+import { CommandError, errorMessage, execute, type Output } from "./exec.ts";
+import { fixPrompt, gatePrompt, prBody } from "./prompts.ts";
 
 type RunOptions = { timeoutMs: number; cwd?: string; env?: Record<string, string>; signal?: AbortSignal };
-type CommandRunner = (command: string, args: string[], options: RunOptions) => Promise<Output>;
-type FixOptions = {
-  config: Config;
-  secrets: Secrets;
-  run?: CommandRunner;
-  fetch?: typeof fetch;
-  sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
-  runsDir?: string;
-};
+type FixOptions = { config: Config; secrets: Secrets };
 
 type Fix = TriageItem["fix"];
 type Job = {
@@ -39,7 +32,7 @@ const SonarIssues = z
   })
   .describe("SonarCloud issues");
 type Check = z.infer<typeof Checks>[number];
-type SonarIssue = z.infer<typeof SonarIssues>["issues"][number];
+export type SonarIssue = z.infer<typeof SonarIssues>["issues"][number];
 
 const pollMs = 30_000;
 const overLimit = (maxFixes: number): string => `over the limit of ${maxFixes} fixes per run`;
@@ -48,9 +41,7 @@ const gitTimeoutMs = 600_000;
 const tirionEnvNames = new Set(["PATH", "HOME", "USER", "LANG", "TERM"]);
 const doneBuckets = new Set(["pass", "fail", "cancel"]);
 
-const rank = (severity: Severity): number => Severity.options.indexOf(severity);
 const skipped = (reason: string): Fix => ({ outcome: "skipped", reason });
-const truncate = (value: string, length: number): string => (value.length > length ? `${value.slice(0, length - 1)}…` : value);
 
 const tirionEnv = (): Record<string, string> =>
   Object.fromEntries(
@@ -67,77 +58,12 @@ async function runTirion(args: string[], { timeoutMs, cwd = process.cwd(), signa
   throw new CommandError(`tirion ${result.status}: ${result.stderr.trim().slice(-2000)}`, result.stdout, result.timedOut);
 }
 
-const defaultRunner: CommandRunner = (command, args, options) =>
+const run = (command: string, args: string[], options: RunOptions): Promise<Output> =>
   command === "tirion"
     ? runTirion(args, options)
     : execute(command, args, options.timeoutMs, options.env ? { ...process.env, ...options.env } : undefined, options.signal);
 
-function details(finding: Finding, item: TriageDraftItem): string[] {
-  const evidence = finding.evidence.map((entry) => {
-    const request = entry.request ? ` (${entry.request.method} ${entry.request.url})` : "";
-    const response = entry.response ? ` → ${entry.response.status}` : "";
-    const location = entry.location ? ` at ${entry.location}` : "";
-    return `- ${entry.kind}${location}${request}${response}: ${entry.summary}`;
-  });
-  const reproduction = finding.reproduction ? ["", "## Reproduction", "", "```sh", finding.reproduction, "```"] : [];
-  return [
-    `Severity: ${item.severity}`,
-    `Root cause: ${item.rootCause}`,
-    "",
-    "## Evidence",
-    "",
-    ...(evidence.length ? evidence : ["- none recorded"]),
-    ...reproduction,
-  ];
-}
-
-const instructions = [
-  "",
-  "## Instructions",
-  "",
-  "- Make the smallest change that fixes this problem.",
-  "- If the repository has tests, add or update a test that covers the fix.",
-  "- Do not touch anything unrelated.",
-  "- Do not commit; Bedbug commits and opens the pull request.",
-];
-
-const fixPrompt = (finding: Finding, item: TriageDraftItem): string =>
-  [`# Fix: ${finding.title}`, "", ...details(finding, item), ...instructions].join("\n");
-
-const gatePrompt = (finding: Finding, issues: SonarIssue[]): string =>
-  [
-    `# Fix SonarQube issues for: ${finding.title}`,
-    "",
-    "The SonarQube quality gate failed on this branch. Open issues:",
-    "",
-    ...(issues.length
-      ? issues.map((issue) => `- ${issue.component}${issue.line ? `:${issue.line}` : ""} [${issue.rule}${issue.severity ? `, ${issue.severity}` : ""}] ${issue.message}`)
-      : ["- SonarCloud listed no open issues; check coverage and duplication on the changed code."]),
-    ...instructions,
-  ].join("\n");
-
-const prBody = (finding: Finding, item: TriageDraftItem): string =>
-  [
-    ...details(finding, item),
-    "",
-    "---",
-    "Bedbug opened this pull request as a draft. It marks it ready for review only after the SonarQube quality gate passes, and never merges it.",
-  ].join("\n");
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-export function createFix(options: FixOptions): FixStep {
-  const { config, secrets } = options;
-  const run = options.run ?? defaultRunner;
-  const fetcher = options.fetch ?? fetch;
-  const sleep = options.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
-  const runsDir = options.runsDir ?? "runs";
+export function createFix({ config, secrets }: FixOptions): FixStep {
   const { maxFixes, tirionMinutes, gateMinutes } = config.limits;
   const tirionMs = tirionMinutes * 60_000;
   const gateMs = gateMinutes * 60_000;
@@ -177,7 +103,7 @@ export function createFix(options: FixOptions): FixStep {
           if (error instanceof CommandError) appendFileSync(job.transcript, error.stdout);
           log.write("tirion.failed", { step: "fix", findingKey: job.key, attempt, timedOut });
           if (timedOut && attempt < 2 && remaining() >= tirionMs) continue;
-          if (!timedOut) return truncate(errorMessage(error), 500);
+          if (!timedOut) return clip(errorMessage(error), 500);
           return attempt < 2 ? "timed out with too little of this target's budget left to retry" : `timed out after ${tirionMinutes} min, twice`;
         }
       }
@@ -205,9 +131,9 @@ export function createFix(options: FixOptions): FixStep {
     const snapshot = async (job: Job, url: string): Promise<void> => {
       try {
         const { stdout } = await run("tirion", ["pr", "watch", "--pr", url, "--once", "--full", "--json"], { timeoutMs: commandTimeoutMs, signal });
-        log.write("gate.snapshot", { step: "fix", findingKey: job.key, snapshot: truncate(stdout.trim(), 4000) });
+        log.write("gate.snapshot", { step: "fix", findingKey: job.key, snapshot: clip(stdout.trim(), 4000) });
       } catch (error) {
-        log.write("gate.snapshot.failed", { step: "fix", findingKey: job.key, error: truncate(errorMessage(error), 500) });
+        log.write("gate.snapshot.failed", { step: "fix", findingKey: job.key, error: clip(errorMessage(error), 500) });
       }
     };
 
@@ -218,7 +144,7 @@ export function createFix(options: FixOptions): FixStep {
         await snapshot(job, url);
         latest = (await checks(url)).find((check) => /sonar/i.test(check.name)) ?? latest;
         if ((latest && doneBuckets.has(latest.bucket)) || poll >= polls) return latest;
-        await sleep(pollMs, signal);
+        await sleep(pollMs, undefined, { signal });
       }
     };
 
@@ -227,7 +153,7 @@ export function createFix(options: FixOptions): FixStep {
       if (!pullRequest) throw new Error(`No pull request number in ${url}`);
       const api = new URL("https://sonarcloud.io/api/issues/search");
       api.search = new URLSearchParams({ componentKeys: project, pullRequest, resolved: "false" }).toString();
-      const response = await fetcher(api, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+      const response = await fetch(api, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
       if (!response.ok) throw new Error(`SonarCloud issues request failed with ${response.status}`);
       return parse(SonarIssues, await response.json()).issues;
     };
@@ -247,13 +173,13 @@ export function createFix(options: FixOptions): FixStep {
         await commitAndPush(job, "Fix SonarQube issues");
         return undefined;
       } catch (error) {
-        return truncate(errorMessage(error), 500);
+        return clip(errorMessage(error), 500);
       }
     };
 
     const gate = async (job: Job, finding: Finding, url: string): Promise<Fix> => {
       for (let round = 0; ; round++) {
-        if (round > 0) await sleep(pollMs, signal);
+        if (round > 0) await sleep(pollMs, undefined, { signal });
         const check = await waitForSonar(job, url);
         if (!check) return { outcome: "pr_opened", prUrl: url, reason: "no SonarQube check reported" };
         if (check.bucket === "pass") {
@@ -272,7 +198,7 @@ export function createFix(options: FixOptions): FixStep {
       const failure = await tirion(job, fixPrompt(finding, item));
       if (failure) return { outcome: "tirion_failed", reason: failure };
       if (!(await hasChanges(job))) return { outcome: "tirion_failed", reason: "no changes" };
-      await commitAndPush(job, `Fix ${truncate(finding.title, 60)}`);
+      await commitAndPush(job, `Fix ${clip(finding.title, 60)}`);
       const created = await gh([
         "pr", "create", "--draft", "--repo", job.slug, "--base", context.target.branch, "--head", job.branch,
         "--title", `bedbug: ${finding.title}`, "--body", prBody(finding, item),
@@ -316,7 +242,7 @@ export function createFix(options: FixOptions): FixStep {
         slug: repoSlug(context.target.git),
         worktree,
         promptFile: `${worktree}.prompt.md`,
-        transcript: join(runsDir, "tirion", `${context.runId}-${item.findingKey}.jsonl`),
+        transcript: join("runs", "tirion", `${context.runId}-${item.findingKey}.jsonl`),
         hasWorktree: false,
       };
       mkdirSync(dirname(job.transcript), { recursive: true });
@@ -324,7 +250,7 @@ export function createFix(options: FixOptions): FixStep {
       try {
         return await fixItem(job, item);
       } catch (error) {
-        const reason = truncate(errorMessage(error), 500);
+        const reason = clip(errorMessage(error), 500);
         return job.prUrl ? { outcome: "pr_opened", prUrl: job.prUrl, reason } : skipped(`error: ${reason}`);
       } finally {
         if (job.hasWorktree) await removeWorktree(job);
@@ -332,7 +258,7 @@ export function createFix(options: FixOptions): FixStep {
       }
     };
 
-    const ranked = [...triage.items].sort((a, b) => rank(b.severity) - rank(a.severity));
+    const ranked = [...triage.items].sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
     const items: TriageItem[] = [];
     for (const item of ranked) {
       signal.throwIfAborted();

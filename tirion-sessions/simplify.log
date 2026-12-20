@@ -1,0 +1,112 @@
+tirion: session sess_2a78fae9f5855ba0
+tool: shell, wc -l src/*.ts; cat src/AGENTS.md; git status --short; cat package.json
+tool: shell, cat -n src/contracts.ts src/config.ts src/db.ts src/runlog.ts src/daemon.ts
+tool: shell, cat -n src/cli.ts src/pod.ts src/server.ts
+tool: shell, cat -n src/agents.ts src/fixer.ts
+tool: shell, cat -n src/prober.ts src/reporter.ts src/fetch.ts
+tool: read_slice
+tool: read_slice
+tool: shell, cat -n src/fetch.ts; cat tsconfig.json; grep -rn "src/\|daemon\|offline tests\|\.ts\b" docs README.md | grep -v "^docs/DESIGN.md:2[2-9]\|^docs/DESIGN.md:3[0-4]" | head -40; ls docs
+tool: shell, git mv src/daemon.ts src/night.ts && grep -rn "createRunLog\|safeFetch\|workspaceDir\|checkout(\|podLogs\|openDb(\|loadConfig(\|loadSecrets(\|buildMorningReport(\|createServer(\|inventoryDocs(" src | grep -v "^src/[a-z]*.ts:[0-9]*:export"
+tool: apply_patch, src/contracts.ts
+tool: write_file, src/exec.ts
+tool: apply_patch, src/pod.ts
+tool: write_file, src/lock.ts
+tool: apply_patch, src/cli.ts
+tool: apply_patch, src/night.ts
+tool: apply_patch, src/runlog.ts
+tool: apply_patch, src/db.ts
+tool: apply_patch, src/config.ts
+tool: apply_patch, src/night.ts, failed: the search text occurs once in src/night.ts, on lines 4-19, and you have seen only lines of it that shell output showed (shell call toolu_01KUAhhXJnbnzGMRHzPorKV5), not a read of the file, which did not include all of those lines; they are under current_text
+tool: read_slice, src/night.ts
+tool: apply_patch, src/night.ts
+tool: write_file, src/prompts.ts
+tool: apply_patch, src/agents.ts
+tool: apply_patch, src/fixer.ts
+tool: write_file, src/docs.ts
+tool: read_slice, src/prober.ts
+tool: apply_patch, src/prober.ts
+tool: apply_patch, src/reporter.ts
+tool: apply_patch, src/reporter.ts
+tool: write_file, src/discord.ts
+tool: apply_patch, src/cli.ts
+tool: apply_patch, src/server.ts
+tool: apply_patch, src/fetch.ts
+tool: shell, pnpm typecheck 2>&1 | tail -40
+tool: shell, cd src; grep -ohE "^export (const|function|async function|type|class) [A-Za-z]+" *.ts | awk '{print $NF}' | sort -u | while read n; do c=$(grep -lw "$n" *.ts | wc -l); [ "$c" -le 1 ] && echo "$n $(grep -lw $n *.ts)"; done
+tool: shell, cd src; grep -ohE "^export (const|function|async function|type|class) [A-Za-z]+" *.ts | awk '{print $NF}' | sort -u | while read n; do c=$(grep -lw "$n" *.ts | wc -l); [ "$c" -le 1 ] && echo "$n $(grep -lw $n *.ts)"; done, failed: exit 1
+tool: apply_patch, src/contracts.ts
+tool: shell, pnpm typecheck && pnpm build && rm -rf dist && grep -rn "daemon.ts\|operations?:" src docs; wc -l src/*.ts
+tool: apply_patch, docs/DESIGN.md
+tool: shell, grep -rn "daemon.ts\|operations?:\|reporter.ts.*Discord\|pod.ts.*execute" src docs README.md; git status --short
+tool: shell, grep -rn "daemon.ts\|operations?:\|reporter.ts.*Discord\|pod.ts.*execute" src docs README.md; git status --short, failed: the apply_patch call before it in this response (call 1) failed, so this command was skipped: it would have checked the files that edit left unchanged; run it again once the edit applies
+tool: apply_patch, docs/DESIGN.md, failed: Held until the instructions for this file's folder were read; they were just added.
+tool: apply_patch, docs/DESIGN.md
+tool: shell, grep -rn "daemon.ts\|operations?:" src docs; git status --short
+tool: shell, grep -rn "daemon.ts\|operations?:" src docs; git status --short, failed: the apply_patch call before it in this response (call 1) failed, so this command was skipped: it would have checked the files that edit left unchanged; run it again once the edit applies
+tool: apply_patch, docs/DESIGN.md, failed: the search text occurs once in docs/DESIGN.md, on lines 22-34, and you have seen only lines of it that shell output showed (shell call toolu_01MWvo51VCuH58mSxecL5r64_then_run), not a read of the file, which did not include all of those lines; they are under current_text
+tool: apply_patch, docs/DESIGN.md
+tool: shell, grep -rn "daemon.ts\|operations?:\|offline tests" src docs; git status --short
+I've finished the refactor; nothing is committed, as the task asked. `pnpm typecheck` and `pnpm build` both pass and `dist/` is deleted. `grep -rn "daemon.ts\|operations?:" src docs` finds nothing. I didn't run Bedbug itself, so "behaviour unchanged" rests on the types and on reading the code, not on a live run.
+
+**1. Test-only options removed**
+- `NightOptions` no longer has `provider`, `operations` or `home`. Paths are `runs`, `pods` and `db/...` in the current directory, as before.
+- `operations`, `Operations` and `WorkflowDeps.operations` are gone from `agents.ts`; it calls the real functions directly.
+- `FixOptions` no longer has `run`, `fetch`, `sleep` or `runsDir`, and `DiscordOptions` no longer has `fetch`.
+- Removed parameters that were only ever given their default: `runsDir` (`buildMorningReport`, `createServer`), `dir` (`createRunLog`), `lines` (`podLogs`), `root` (`checkout`, `workspaceDir`), `checkLink` (`inventoryDocs`), `path` (`openDb`, `loadConfig`, `loadSecrets`), and `isAllowed` (`safeFetch`). The address blocklist in `fetch.ts` is still applied in both places as before.
+- Removed return values nobody read:
+  - `startPod` now returns just the base URL.
+  - `waitHealthy` returns nothing.
+  - `deliverDiscord` returns just `"posted"` or `"edited"`.
+  - `podArgs` no longer returns `network`.
+
+**2. One home for each shared helper**
+These now live in `contracts.ts`: `clip`, `now`, `severityRank`, `text`, `idPattern` (the cleanup label pattern is built from it), `parseJson`, `finding`, `docsFinding` and `at`. `parseJson` replaces the hand-written `JSON.parse` try/catch in `agents.ts` and `reporter.ts`.
+
+**3. Modules split by job**
+- `exec.ts`: `execute`, `CommandError`, `Output`, `errorMessage`
+- `lock.ts`: the run lock
+- `docs.ts`: `inventoryDocs` and everything only it uses
+- `discord.ts`: the Discord message and delivery
+- `prompts.ts`: all model and Tirion prompt text
+- `daemon.ts` is renamed to `night.ts` with `git mv`.
+
+**4. Smaller simplifications**
+- `RunStatus`, `ActionKind` and `ActionStatus` are plain union types.
+- `FindingRow` in `db.ts` is replaced by `{ body: string }`.
+- The web UI `tags` set is built from `Severity`, `CheckStatus` (without `passed`), `"unrated"`, `"finished"` and a new exported `mishapKinds` list in `reporter.ts`, so the set is exactly the same as before.
+- Inlined `uiUrl` and `hasContent`, which were each used once.
+
+**5. Docs**
+`docs/DESIGN.md` (Layout now lists every `src/` file), `docs/PIPELINE.md` (the "offline tests" line is replaced, and the Discord entry names `src/discord.ts`) and `src/AGENTS.md` are updated.
+
+Assumptions:
+- Links and API probes each keep their own 10-second timeout constant (`linkTimeoutMs` in `docs.ts`, `requestTimeoutMs` in `prober.ts`); the values are unchanged.
+- `FindingInput` and `Located` are no longer exported because only `contracts.ts` uses them.
+
+Line counts (`wc -l src/*.ts`), before → after:
+
+| File | Before | After |
+|---|---|---|
+| agents.ts | 318 | 282 |
+| cli.ts | 229 | 171 |
+| config.ts | 75 | 76 |
+| contracts.ts | 140 | 181 |
+| daemon.ts → night.ts | 125 | 114 |
+| db.ts | 166 | 157 |
+| fetch.ts | 117 | 110 |
+| fixer.ts | 345 | 271 |
+| pod.ts | 260 | 229 |
+| prober.ts | 607 | 296 |
+| reporter.ts | 417 | 341 |
+| runlog.ts | 14 | 15 |
+| server.ts | 85 | 85 |
+| discord.ts (new) | – | 77 |
+| docs.ts (new) | – | 283 |
+| exec.ts (new) | – | 31 |
+| lock.ts (new) | – | 64 |
+| prompts.ts (new) | – | 72 |
+| **Total** | **2898** | **2855** |
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: completed in 7m 25s, 42 tool calls, 2 failed, 22 files, claude-opus-5-5, 3,460,839 input and 57,596 output tokens, $3.03, session sess_2a78fae9f5855ba0
+exit 0

@@ -19,18 +19,23 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 - `runs/`: Committed JSONL run logs and Tirion transcripts (`runs/tirion/`).
 - `docs/`: Project documentation and `AGENTS.md` index.
 - `tirion-sessions/`: Prompts given to Tirion as build evidence.
-- `src/cli.ts`: CLI entry point for `init`, `run`, `report`, and `ui`.
+- `src/cli.ts`: CLI entry point for `init`, `upgrade`, `run`, `report`, and `ui`.
+- `src/lock.ts`: Boot-aware `db/run.lock` for `bb run`.
 - `src/config.ts`: Loads and validates `config/bedbug.yaml` and `config/.env`.
-- `src/contracts.ts`: Zod step contracts, finding keys, and boundary parsing.
+- `src/contracts.ts`: Zod step contracts, finding keys and builders, boundary parsing, and small shared helpers.
 - `src/db.ts`: SQLite schema and prepared statements.
-- `src/daemon.ts`: `runNight` loop over all targets and resume of unfinished runs.
+- `src/night.ts`: `runNight` loop over all targets and resume of unfinished runs.
 - `src/runlog.ts`: Append-only JSONL run logger writing to `runs/`.
-- `src/pod.ts`: Podman build, pod lifecycle, and logs.
-- `src/prober.ts`: API probes and docs checks.
+- `src/exec.ts`: Subprocess runner and command errors.
+- `src/pod.ts`: Checkout, Podman build, pod lifecycle, and logs.
+- `src/docs.ts`: Docs inventory: links, anchors, `curl` examples, and link checks.
+- `src/prober.ts`: OpenAPI loading and live API probes.
 - `src/fetch.ts`: Restricted-egress HTTP client for documentation links.
 - `src/agents.ts`: Omega workflow, steps, and schemas.
+- `src/prompts.ts`: Model instructions and Tirion prompts.
 - `src/fixer.ts`: Fix step orchestrating Tirion, pull requests, and the SonarQube gate.
-- `src/reporter.ts`: Report step, Morning Report builder, Markdown, and Discord delivery.
+- `src/reporter.ts`: Report step, Morning Report builder, and Markdown.
+- `src/discord.ts`: Discord message and webhook delivery.
 - `src/server.ts`: Hono web UI bound to `127.0.0.1`.
 
 ## Configuration

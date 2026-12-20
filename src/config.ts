@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { parse } from "./contracts.ts";
+import { idPattern, parse, text } from "./contracts.ts";
 
-const text = z.string().min(1);
+const configPath = "config/bedbug.yaml";
+const envPath = "config/.env";
 const count = z.number().int().positive();
 
 const githubUrlPattern = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
@@ -16,7 +17,7 @@ export function repoSlug(git: string): string {
 }
 
 const Target = z.strictObject({
-  name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "must match ^[a-z0-9][a-z0-9-]*$"),
+  name: z.string().regex(idPattern, `must match ${idPattern.source}`),
   git: z.string().regex(githubUrlPattern, "must be a GitHub https or ssh URL"),
   branch: text,
   openapi: text.optional(),
@@ -53,13 +54,13 @@ const secretNames = {
   sonarToken: "SONAR_TOKEN",
 } as const;
 
-export function loadConfig(path = "config/bedbug.yaml"): Config {
-  if (!existsSync(path)) throw new Error(`${path} not found; run bb init first`);
-  return parse(Config, parseYaml(readFileSync(path, "utf8")));
+export function loadConfig(): Config {
+  if (!existsSync(configPath)) throw new Error(`${configPath} not found; run bb init first`);
+  return parse(Config, parseYaml(readFileSync(configPath, "utf8")));
 }
 
-export function loadSecrets(path = "config/.env"): Secrets {
-  const file = existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : {};
+export function loadSecrets(): Secrets {
+  const file = existsSync(envPath) ? parseEnv(readFileSync(envPath, "utf8")) : {};
   const secretVariables = new Set<string>(Object.values(secretNames));
   const secrets = Object.fromEntries(
     Object.entries(secretNames).flatMap(([name, variable]) => {

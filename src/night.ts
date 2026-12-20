@@ -1,22 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { type AgentWorkflowRunInput, type ModelProvider, SqliteWorkflowRunStore, createProviderFromModel } from "@future-agi/omega-core";
-import { type FixStep, type Operations, type ReportStep, buildWorkflow, operations, readCheckpoint } from "./agents.ts";
+import { type AgentWorkflowRunInput, SqliteWorkflowRunStore, createProviderFromModel } from "@future-agi/omega-core";
+import { type FixStep, type ReportStep, buildWorkflow, readCheckpoint } from "./agents.ts";
 import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
-import { errorMessage, type Target, workspaceDir } from "./pod.ts";
+import { errorMessage } from "./exec.ts";
+import { checkPodman, checkout, type Target, workspaceDir } from "./pod.ts";
 import { createRunLog, type RunLog } from "./runlog.ts";
 
-type NightOptions = {
-  config: Config;
-  db: Db;
-  fix: FixStep;
-  report: ReportStep;
-  provider?: ModelProvider;
-  operations?: Partial<Operations>;
-  home?: string;
-};
+type NightOptions = { config: Config; db: Db; fix: FixStep; report: ReportStep };
 export type TargetResult = { target: string; runId: string; status: "finished" | "failed" | "skipped" };
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -32,22 +25,19 @@ export const nightOf = (now: Date): string => {
 };
 
 export async function runNight(options: NightOptions, now = new Date()): Promise<TargetResult[]> {
-  const { config, db, home = "." } = options;
-  const ops = { ...operations, ...options.operations };
+  const { config, db } = options;
   const night = nightOf(now);
-  const runsDir = join(home, "runs");
-  const podsDir = join(home, "pods");
-  const checkpointsDir = join(home, "db", "checkpoints");
-  const nightLog = createRunLog("night", night, runsDir);
+  const checkpointsDir = join("db", "checkpoints");
+  const nightLog = createRunLog("night", night);
   try {
-    nightLog.write("podman", { summary: await ops.checkPodman() });
+    nightLog.write("podman", { summary: await checkPodman() });
   } catch (error) {
     nightLog.write("podman.failed", { error: errorMessage(error).slice(0, 500) });
     throw error;
   }
-  const provider = options.provider ?? createProviderFromModel(config.model);
+  const provider = createProviderFromModel(config.model);
   mkdirSync(checkpointsDir, { recursive: true });
-  const store = await SqliteWorkflowRunStore.open(join(home, "db", "workflow-runs.sqlite"));
+  const store = await SqliteWorkflowRunStore.open(join("db", "workflow-runs.sqlite"));
 
   const runTarget = async (target: Target, runId: string, resume: boolean, log: RunLog): Promise<void> => {
     const checkpointFile = join(checkpointsDir, `${runId}.json`);
@@ -58,7 +48,7 @@ export async function runNight(options: NightOptions, now = new Date()): Promise
     const { signal } = controller;
     try {
       db.startRun(runId, night, target.name);
-      const workspace = resume ? workspaceDir(target.name, podsDir) : await ops.checkout(target, podsDir, signal);
+      const workspace = resume ? workspaceDir(target.name) : await checkout(target, signal);
       const { workflow, runner, settled } = buildWorkflow({
         ...options,
         runId,
@@ -68,7 +58,6 @@ export async function runNight(options: NightOptions, now = new Date()): Promise
         log,
         provider,
         checkpointFile,
-        operations: ops,
         signal,
         deadline,
       });
@@ -108,7 +97,7 @@ export async function runNight(options: NightOptions, now = new Date()): Promise
       }
       const resume = existing !== undefined && existsSync(join(checkpointsDir, `${existing.id}.json`));
       const runId = resume ? existing.id : newRunId();
-      const log = createRunLog(runId, night, runsDir);
+      const log = createRunLog(runId, night);
       try {
         await runTarget(target, runId, resume, log);
         results.push({ target: target.name, runId, status: "finished" });
