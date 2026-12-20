@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ActionKind, ActionStatus, CheckStatus, Finding, Findings, RunStatus, Severity, Triage } from "./contracts.ts";
+import { type ActionKind, type ActionStatus, type Finding, type Findings, now, type RunStatus, type Triage } from "./contracts.ts";
 
 type ReportBody = { findings: Findings; triage: Triage };
 
@@ -22,16 +22,7 @@ type ActionRow = {
   updated_at: string;
 };
 
-type FindingRow = {
-  run_id: string;
-  key: string;
-  target: string;
-  status: CheckStatus;
-  severity: Severity | null;
-  title: string;
-  body: string;
-  seen_at: string;
-};
+type BodyRow = { body: string };
 
 const schema = `
 CREATE TABLE IF NOT EXISTS runs (
@@ -71,11 +62,11 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 `;
 
-const now = () => new Date().toISOString();
+const dbPath = "db/bedbug.sqlite";
 
-export function openDb(path = "db/bedbug.sqlite") {
-  mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+export function openDb() {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA journal_mode = WAL");
   db.exec(schema);
 
@@ -129,10 +120,10 @@ export function openDb(path = "db/bedbug.sqlite") {
       );
     },
     findingsForRun(runId: string): Finding[] {
-      return (selectFindings.all(runId) as Pick<FindingRow, "body">[]).map((row) => JSON.parse(row.body) as Finding);
+      return (selectFindings.all(runId) as BodyRow[]).map((row) => JSON.parse(row.body) as Finding);
     },
     findingByKey(key: string): Finding | undefined {
-      const row = selectFinding.get(key) as Pick<FindingRow, "body"> | undefined;
+      const row = selectFinding.get(key) as BodyRow | undefined;
       return row ? (JSON.parse(row.body) as Finding) : undefined;
     },
     recordIntent(key: string, kind: ActionKind): void {
@@ -154,7 +145,7 @@ export function openDb(path = "db/bedbug.sqlite") {
       insertReport.run(runId, night, target, JSON.stringify(body), now());
     },
     reportFor(runId: string): ReportBody | undefined {
-      const row = selectReport.get(runId) as { body: string } | undefined;
+      const row = selectReport.get(runId) as BodyRow | undefined;
       return row ? (JSON.parse(row.body) as ReportBody) : undefined;
     },
     close(): void {

@@ -9,16 +9,12 @@ export type CheckStatus = z.infer<typeof CheckStatus>;
 export const Severity = z.enum(["low", "medium", "high", "critical"]).describe("Severity");
 export type Severity = z.infer<typeof Severity>;
 
-export const RunStatus = z.enum(["running", "finished", "failed"]).describe("RunStatus");
-export type RunStatus = z.infer<typeof RunStatus>;
+export type RunStatus = "running" | "finished" | "failed";
+export type ActionKind = "pr" | "discord";
+export type ActionStatus = "intent" | "done" | "failed";
 
-export const ActionKind = z.enum(["pr", "discord"]).describe("ActionKind");
-export type ActionKind = z.infer<typeof ActionKind>;
-
-export const ActionStatus = z.enum(["intent", "done", "failed"]).describe("ActionStatus");
-export type ActionStatus = z.infer<typeof ActionStatus>;
-
-const text = z.string().min(1);
+export const text = z.string().min(1);
+export const idPattern = /^[a-z0-9][a-z0-9-]*$/;
 const line = z.number().int().positive();
 
 export const Evidence = z
@@ -102,8 +98,53 @@ export type Findings = z.infer<typeof Findings>;
 export const Triage = z.object({ ...envelope, items: z.array(TriageItem) }).describe("Triage");
 export type Triage = z.infer<typeof Triage>;
 
+export const now = (): string => new Date().toISOString();
+export const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
+export const severityRank = (severity?: Severity): number => (severity ? Severity.options.indexOf(severity) : -1);
+
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 export function findingKey(target: string, category: Finding["category"], location: string, signature: string): string {
   return createHash("sha256").update([target, category, location, signature].join("\0")).digest("hex").slice(0, 16);
+}
+
+type Located = { sourceFile: string; line: number };
+type FindingInput = Pick<Finding, "category" | "status" | "severity" | "title" | "evidence"> & {
+  signature: string;
+  location: string;
+  reproduction: string;
+};
+
+export const at = ({ sourceFile, line }: Located): string => `${sourceFile}:${line}`;
+
+export function finding(target: string, { category, status, severity, title, signature, location, evidence, reproduction }: FindingInput): Finding {
+  return {
+    key: findingKey(target, category, location, signature),
+    category,
+    status,
+    ...(severity ? { severity } : {}),
+    title,
+    evidence,
+    ...(status === "passed" ? {} : { reproduction }),
+  };
+}
+
+export function docsFinding(target: string, link: Located, status: CheckStatus, title: string, signature: string, evidence: Omit<Evidence, "location" | "observedAt">): Finding {
+  return finding(target, {
+    category: "docs",
+    status,
+    title,
+    signature,
+    location: link.sourceFile,
+    evidence: [{ ...evidence, location: at(link), observedAt: now() }],
+    reproduction: at(link),
+  });
 }
 
 function isWithin(root: string, path: string): boolean {

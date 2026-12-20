@@ -1,27 +1,14 @@
-import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Config } from "./config.ts";
-import { type ContainerPlan, isRealWithin, parse } from "./contracts.ts";
+import { type ContainerPlan, idPattern, isRealWithin, parse } from "./contracts.ts";
+import { errorMessage, execute } from "./exec.ts";
 
 export type Target = Config["targets"][number];
 type Limits = Config["limits"];
-type RunningPod = { pod: string; container: string; network: string; baseUrl: string };
-export type Output = { stdout: string; stderr: string };
 
-export class CommandError extends Error {
-  readonly stdout: string;
-  readonly timedOut: boolean;
-  constructor(message: string, stdout: string, timedOut: boolean) {
-    super(message);
-    this.stdout = stdout;
-    this.timedOut = timedOut;
-  }
-}
-
-const idPattern = /^[a-z0-9][a-z0-9-]*$/;
 const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const podmanEnv = Object.fromEntries(
   [
@@ -43,24 +30,7 @@ const podmanEnv = Object.fromEntries(
 );
 const ignoreFileNames = [".containerignore", ".dockerignore"];
 const defaultIgnore = [".git", ".env*", "**/.env*", "*.pem", "**/*.pem", "*.key", "**/*.key"].join("\n");
-
-export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-export function execute(command: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Output> {
-  return new Promise((done, fail) => {
-    execFile(
-      command,
-      args,
-      { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: "utf8", ...(env ? { env } : {}), ...(signal ? { signal } : {}) },
-      (error, stdout, stderr) => {
-        if (error) {
-          const message = `${command} ${args.join(" ")} failed: ${(stderr.trim() || error.message).slice(-2000)}`;
-          fail(new CommandError(message, stdout, error.killed === true));
-        } else done({ stdout, stderr });
-      },
-    );
-  });
-}
+const podLogLines = 80;
 
 const podman = async (args: string[], timeoutMs = 120_000, signal?: AbortSignal): Promise<string> =>
   (await execute("podman", args, timeoutMs, podmanEnv, signal)).stdout;
@@ -73,7 +43,7 @@ function resourceName(target: string, runId: string): string {
 
 export const runLabel = (runId: string): string => `bedbug.run=${runId}`;
 export const targetLabel = (target: string): string => `bedbug.target=${target}`;
-const cleanupLabelPattern = /^bedbug\.(?:run|target)=[a-z0-9][a-z0-9-]*$/;
+const cleanupLabelPattern = new RegExp(`^bedbug\\.(?:run|target)=${idPattern.source.slice(1)}`);
 const labelArgs = (runId: string, target: string): string[] => [
   "--label",
   runLabel(runId),
@@ -105,10 +75,10 @@ export async function checkPodman(): Promise<string> {
   return assertPodmanInfo(JSON.parse(await podman(["info", "--format", "json"])), process.getuid?.());
 }
 
-export const workspaceDir = (target: string, root = "pods"): string => resolve(root, target, "repo");
+export const workspaceDir = (target: string): string => resolve("pods", target, "repo");
 
-export async function checkout(target: Target, root = "pods", signal?: AbortSignal): Promise<string> {
-  const repo = workspaceDir(target.name, root);
+export async function checkout(target: Target, signal?: AbortSignal): Promise<string> {
+  const repo = workspaceDir(target.name);
   mkdirSync(generatedDir(repo), { recursive: true });
   if (existsSync(join(repo, ".git"))) await git(["-C", repo, "fetch", "--prune", "origin"], signal);
   else await git(["clone", "--no-checkout", "--", target.git, repo], signal);
@@ -171,7 +141,6 @@ export function podArgs(plan: ContainerPlan, limits: Limits, runId: string, allo
   return {
     pod: name,
     container,
-    network: name,
     steps: [
       ["network", "create", ...(allowEgress ? [] : ["--internal"]), ...labels, name],
       ["pod", "create", "--name", name, "--network", name, "-p", `127.0.0.1::${plan.port}`, ...labels],
@@ -202,16 +171,16 @@ export function podArgs(plan: ContainerPlan, limits: Limits, runId: string, allo
   };
 }
 
-export async function startPod(plan: ContainerPlan, limits: Limits, runId: string, allowEgress: boolean, signal?: AbortSignal): Promise<RunningPod> {
-  const { pod, container, network, steps } = podArgs(plan, limits, runId, allowEgress);
+export async function startPod(plan: ContainerPlan, limits: Limits, runId: string, allowEgress: boolean, signal?: AbortSignal): Promise<string> {
+  const { pod, steps } = podArgs(plan, limits, runId, allowEgress);
   for (const step of steps) await podman(step, undefined, signal);
   const format = `{{(index (index .InfraConfig.PortBindings "${plan.port}/tcp") 0).HostPort}}`;
   const hostPort = (await podman(["pod", "inspect", pod, "--format", format], undefined, signal)).trim();
   if (!/^\d+$/.test(hostPort)) throw new Error(`Pod ${pod} has no host port for ${plan.port}: ${hostPort}`);
-  return { pod, container, network, baseUrl: `http://127.0.0.1:${hostPort}` };
+  return `http://127.0.0.1:${hostPort}`;
 }
 
-export async function waitHealthy(baseUrl: string, healthPath: string, timeoutMs: number, signal?: AbortSignal): Promise<number> {
+export async function waitHealthy(baseUrl: string, healthPath: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   const url = new URL(`${baseUrl}${healthPath.startsWith("/") ? "" : "/"}${healthPath}`);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -220,15 +189,15 @@ export async function waitHealthy(baseUrl: string, healthPath: string, timeoutMs
       const timeout = AbortSignal.timeout(Math.max(1, Math.min(2000, deadline - Date.now())));
       const response = await fetch(url, { redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       await response.body?.cancel();
-      if (response.status < 500) return response.status;
+      if (response.status < 500) return;
     } catch {}
     await sleep(Math.min(500, Math.max(0, deadline - Date.now())), undefined, signal ? { signal } : {});
   }
   throw new Error(`${url.href} not healthy after ${timeoutMs} ms`);
 }
 
-export async function podLogs(container: string, signal?: AbortSignal, lines = 80): Promise<string> {
-  const { stdout, stderr } = await execute("podman", ["logs", "--tail", String(lines), container], 30_000, podmanEnv, signal);
+export async function podLogs(container: string, signal?: AbortSignal): Promise<string> {
+  const { stdout, stderr } = await execute("podman", ["logs", "--tail", String(podLogLines), container], 30_000, podmanEnv, signal);
   return [stdout, stderr].filter(Boolean).join("\n").trimEnd();
 }
 
