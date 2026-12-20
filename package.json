@@ -1,6 +1,6 @@
 {
   "name": "@de41h/bedbug",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Overnight API and docs checker that fixes what it finds and writes a Morning Report",
   "scripts": {
     "start": "node dist/cli.js",
