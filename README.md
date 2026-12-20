@@ -27,22 +27,32 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 
 ## Setup
 
-- Create a Bedbug project directory and run `bb init` there to create `config/bedbug.yaml`, `config/.env`, and a config-local `.gitignore` that protects the local config and secrets.
+- Create a Bedbug project directory and run `bb init` there to create `config/bedbug.yaml`, `config/.env`, a config-local `.gitignore` that protects the local config and secrets, and `runs/`.
 - Edit `config/bedbug.yaml` with target entries and fill in secrets in `config/.env`.
 - Run Bedbug commands from the project directory; configuration, database, run logs, and target workspaces are stored relative to it.
 
 ## Commands
 
-- `bb init`: Create local config and secrets templates without overwriting existing files.
+- `bb init`: Create local config and secrets templates without overwriting existing files, and the `runs/` directory.
 - `bb upgrade`: Install the latest published `@de41h/bedbug` version globally using npm.
 - `bb run`: Check all targets now and print the Morning Report.
-- `bb report --night YYYY-MM-DD`: Rebuild a night's report; add `--send` to post to Discord.
-- `bb ui`: Start the local web UI on `http://127.0.0.1:4848`; set `uiUrl` in `config/bedbug.yaml` when the Discord link should point elsewhere.
-- Only one `bb run` runs at a time; a second one exits 1 while `db/run.lock` names a live pid.
+- `bb report --night YYYY-MM-DD`: Rebuild a night's report; add `--send` to post it to Discord or update the night's existing Discord message.
+- `bb ui`: Start the local web UI on `http://127.0.0.1:4848`; set `uiUrl` in `config/bedbug.yaml` when the Discord link should point elsewhere (its host is also accepted by the UI, which rejects requests for any other `Host`).
+- Only one `bb run` runs at a time; a second one exits 1 while `db/run.lock` names a live pid from the current boot.
+- A night runs from noon to noon and is named after the evening it starts, so a 01:00 run on 2026-12-21 belongs to night `2026-12-20`.
+- Report times use the host's local time zone.
 
 ## Scheduling
 
-- Nightly cron: `0 1 * * * cd /path/to/bedbug-project && bb run >> runs/cron.log 2>&1`
+- Nightly crontab (`crontab -e`):
+
+```crontab
+PATH=/home/you/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+XDG_RUNTIME_DIR=/run/user/<uid>
+0 1 * * * cd /path/to/bedbug-project && mkdir -p runs && bb run >> runs/cron.log 2>&1
+```
+
+- Put the directories of `node`, `bb`, `tirion`, `gh`, `git` and `podman` (see `command -v <name>`) on that `PATH`, and replace `<uid>` with the output of `id -u`.
 
 ## Docs
 

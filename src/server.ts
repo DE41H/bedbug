@@ -45,9 +45,15 @@ const page = (title: string, body: string, home = false): string =>
   `<title>${title}</title><style>${style}</style></head><body><main>${home ? "" : `<nav><a href="/">All nights</a></nav>`}${tagged(markdown.render(body))}</main></body></html>`;
 
 const hasContent = (report: MorningReport): boolean => report.targets.length > 0 || report.mishaps.length > 0;
+const nightsWithHeadline = 30;
 
-export function createServer(db: Db, runsDir = "runs"): Hono {
+export function createServer(db: Db, allowedHosts: string[], runsDir = "runs"): Hono {
   const app = new Hono();
+  const hosts = new Set(allowedHosts);
+  app.use(async (c, next) => {
+    if (!hosts.has(c.req.header("host") ?? "")) return c.text("Forbidden", 403);
+    return next();
+  });
   const report = (night: string): MorningReport | undefined => {
     if (!nightPattern.test(night)) return undefined;
     const built = buildMorningReport(db, night, runsDir);
@@ -55,7 +61,9 @@ export function createServer(db: Db, runsDir = "runs"): Hono {
   };
 
   app.get("/", (c) => {
-    const nights = db.nights().map((night) => `- [${night}](/night/${night}): ${headline(buildMorningReport(db, night, runsDir))}`);
+    const nights = db
+      .nights()
+      .map((night, index) => `- [${night}](/night/${night})${index < nightsWithHeadline ? `: ${headline(buildMorningReport(db, night, runsDir))}` : ""}`);
     return c.html(page("Bedbug Morning Reports", ["# Bedbug Morning Reports", "", ...(nights.length ? nights : ["No nights yet. Run `bb run` first."])].join("\n"), true));
   });
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -11,7 +11,7 @@ import { errorMessage, execute } from "./pod.ts";
 import { buildMorningReport, createReport, deliverDiscord, renderMarkdown } from "./reporter.ts";
 import { createServer, serve } from "./server.ts";
 
-export type Command =
+type Command =
   | { command: "init" }
   | { command: "upgrade" }
   | { command: "run" }
@@ -19,7 +19,7 @@ export type Command =
   | { command: "ui"; port: number }
   | { command: "help"; error?: string };
 
-export const defaultPort = 4848;
+const defaultPort = 4848;
 const commands = [
   ["init", "Create local config and secrets files in the current directory"],
   ["upgrade", "Upgrade the npm-global Bedbug install to the latest release"],
@@ -27,7 +27,7 @@ const commands = [
   ["report [--night YYYY-MM-DD] [--send]", "Rebuild the report (default: latest night); --send posts it to Discord"],
   [`ui [--port ${defaultPort}]`, "Serve the web UI on 127.0.0.1"],
 ];
-export const usage = `Usage: bb <command>\n\nCommands:\n${commands.map(([name = "", text = ""]) => `  ${name.padEnd(38)}${text}`).join("\n")}`;
+const usage = `Usage: bb <command>\n\nCommands:\n${commands.map(([name = "", text = ""]) => `  ${name.padEnd(38)}${text}`).join("\n")}`;
 
 const options = {
   night: { type: "string" },
@@ -35,7 +35,7 @@ const options = {
   port: { type: "string", default: String(defaultPort) },
 } as const;
 
-export function parseCli(argv: string[]): Command {
+function parseCli(argv: string[]): Command {
   let parsed;
   try {
     parsed = parseArgs({ args: argv, options, allowPositionals: true, strict: true });
@@ -64,6 +64,7 @@ const uiUrl = (port: number): string => `http://127.0.0.1:${port}`;
 function initializeProject(): number {
   const configDir = join(process.cwd(), "config");
   mkdirSync(configDir, { recursive: true });
+  mkdirSync(join(process.cwd(), "runs"), { recursive: true });
   const files = [
     { source: new URL("../config/bedbug.example.yaml", import.meta.url), name: "bedbug.yaml" },
     { source: new URL("../config/.env.example", import.meta.url), name: ".env" },
@@ -99,8 +100,8 @@ async function publish(db: Db, night: string, send: boolean, reportUrl: string, 
   const report = buildMorningReport(db, night);
   if (send && discordWebhookUrl) {
     try {
-      const { sent } = await deliverDiscord(report, { webhookUrl: discordWebhookUrl, db, uiUrl: reportUrl });
-      console.error(sent ? "Posted the Morning Report to Discord." : "Discord already has this night's report.");
+      const { action } = await deliverDiscord(report, { webhookUrl: discordWebhookUrl, db, uiUrl: reportUrl });
+      console.error(action === "posted" ? "Posted the Morning Report to Discord." : "Updated this night's Morning Report on Discord.");
     } catch (error) {
       console.error(`Discord delivery failed: ${errorMessage(error)}`);
     }
@@ -121,23 +122,48 @@ function isAlive(pid: number): boolean {
   }
 }
 
+function readBootId(): string {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function readLock(): string | undefined {
+  try {
+    return readFileSync(lockPath, "utf8");
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 function acquireLock(): boolean {
   mkdirSync("db", { recursive: true });
-  for (;;) {
-    try {
-      const file = openSync(lockPath, "wx");
-      writeSync(file, String(process.pid));
-      closeSync(file);
-      return true;
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
-      const pid = Number(readFileSync(lockPath, "utf8").trim());
-      if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) {
+  const bootId = readBootId();
+  const tempPath = `${lockPath}.${process.pid}`;
+  writeFileSync(tempPath, `${process.pid} ${bootId}`);
+  try {
+    for (;;) {
+      try {
+        linkSync(tempPath, lockPath);
+        return true;
+      } catch (error) {
+        if (errorCode(error) !== "EEXIST") throw error;
+      }
+      const content = readLock();
+      if (content === undefined) continue;
+      const [pidText = "", lockBootId = ""] = content.trim().split(" ");
+      const pid = Number(pidText);
+      if (lockBootId === bootId && Number.isInteger(pid) && pid > 0 && isAlive(pid)) {
         console.error(`another bb run is already running (pid ${pid})`);
         return false;
       }
       rmSync(lockPath, { force: true });
     }
+  } finally {
+    rmSync(tempPath, { force: true });
   }
 }
 
@@ -174,12 +200,17 @@ async function main(argv: string[]): Promise<number> {
       console.error("No runs recorded yet.");
       return 1;
     }
+    if (!db.runsForNight(night).length) {
+      console.error(`No runs recorded for ${night}.`);
+      return 1;
+    }
     await publish(db, night, command.send, loadConfig().uiUrl);
     db.close();
     return 0;
   }
   if (command.command === "ui") {
-    serve(createServer(openDb()), command.port);
+    const allowedHosts = [`127.0.0.1:${command.port}`, `localhost:${command.port}`, new URL(loadConfig().uiUrl).host];
+    serve(createServer(openDb(), allowedHosts), command.port);
     console.log(`Bedbug UI on ${uiUrl(command.port)}`);
     return 0;
   }
@@ -188,4 +219,11 @@ async function main(argv: string[]): Promise<number> {
   return command.error ? 1 : 0;
 }
 
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
+if (import.meta.main) {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exitCode = 1;
+  }
+}

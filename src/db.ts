@@ -3,9 +3,9 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ActionKind, ActionStatus, CheckStatus, Finding, Findings, RunStatus, Severity, Triage } from "./contracts.ts";
 
-export type ReportBody = { findings: Findings; triage: Triage };
+type ReportBody = { findings: Findings; triage: Triage };
 
-export type RunRow = {
+type RunRow = {
   id: string;
   night: string;
   target: string;
@@ -14,7 +14,7 @@ export type RunRow = {
   finished_at: string | null;
 };
 
-export type ActionRow = {
+type ActionRow = {
   key: string;
   kind: ActionKind;
   status: ActionStatus;
@@ -22,7 +22,7 @@ export type ActionRow = {
   updated_at: string;
 };
 
-export type FindingRow = {
+type FindingRow = {
   run_id: string;
   key: string;
   target: string;

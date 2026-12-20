@@ -4,8 +4,8 @@ TypeScript source modules executed directly by Node >= 26 with built-in type str
 
 ## Files
 
-- `cli.ts`: CLI entry point for `init`, `upgrade`, `run` (holding `db/run.lock`), `report`, and `ui`.
-- `config.ts`: Loads and validates `config/bedbug.yaml`; parses `config/.env` without putting Bedbug secrets in `process.env`.
+- `cli.ts`: CLI entry point for `init`, `upgrade`, `run` (holding the boot-aware `db/run.lock`), `report`, and `ui`; prints errors as one line.
+- `config.ts`: Loads and validates `config/bedbug.yaml` (including GitHub target URLs and `repoSlug`); parses `config/.env` without putting Bedbug secrets in `process.env`.
 - `contracts.ts`: Zod step contracts, finding keys, real-path workspace confinement, and boundary parsing.
 - `db.ts`: SQLite schema (`runs`, `run_findings`, `actions`, `reports`) and prepared statements.
 - `daemon.ts`: `runNight` loop over targets with a per-target abort signal and deadline, and resume of unfinished runs from checkpoints.
@@ -16,7 +16,7 @@ TypeScript source modules executed directly by Node >= 26 with built-in type str
 - `agents.ts`: Omega workflow definition, steps, and handoff schemas.
 - `fixer.ts`: Fix step orchestrating Tirion, pull requests, and the SonarQube gate.
 - `reporter.ts`: Report step, Morning Report builder, Markdown renderer, and Discord delivery.
-- `server.ts`: Hono web UI bound to `127.0.0.1`.
+- `server.ts`: Hono web UI bound to `127.0.0.1` that rejects unknown `Host` headers.
 
 ## Rules
 

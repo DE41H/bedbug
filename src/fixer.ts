@@ -4,13 +4,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CommandSubagentRunner, LocalSandbox, createShellSubagentProfile } from "@future-agi/omega-core";
 import { z } from "zod";
 import type { FixStep, TriageDraftItem } from "./agents.ts";
-import type { Config, Secrets } from "./config.ts";
+import { type Config, repoSlug, type Secrets } from "./config.ts";
 import { type Finding, Severity, Triage, type TriageItem, parse } from "./contracts.ts";
 import { CommandError, errorMessage, execute, type Output } from "./pod.ts";
 
-export type RunOptions = { timeoutMs: number; cwd?: string; env?: Record<string, string>; signal?: AbortSignal };
-export type CommandRunner = (command: string, args: string[], options: RunOptions) => Promise<Output>;
-export type FixOptions = {
+type RunOptions = { timeoutMs: number; cwd?: string; env?: Record<string, string>; signal?: AbortSignal };
+type CommandRunner = (command: string, args: string[], options: RunOptions) => Promise<Output>;
+type FixOptions = {
   config: Config;
   secrets: Secrets;
   run?: CommandRunner;
@@ -67,16 +67,10 @@ async function runTirion(args: string[], { timeoutMs, cwd = process.cwd(), signa
   throw new CommandError(`tirion ${result.status}: ${result.stderr.trim().slice(-2000)}`, result.stdout, result.timedOut);
 }
 
-export const defaultRunner: CommandRunner = (command, args, options) =>
+const defaultRunner: CommandRunner = (command, args, options) =>
   command === "tirion"
     ? runTirion(args, options)
     : execute(command, args, options.timeoutMs, options.env ? { ...process.env, ...options.env } : undefined, options.signal);
-
-export function repoSlug(git: string): string {
-  const match = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(git);
-  if (!match) throw new Error(`Cannot parse owner/repo from ${git}`);
-  return `${match[1]}/${match[2]}`;
-}
 
 function details(finding: Finding, item: TriageDraftItem): string[] {
   const evidence = finding.evidence.map((entry) => {
@@ -259,6 +253,7 @@ export function createFix(options: FixOptions): FixStep {
 
     const gate = async (job: Job, finding: Finding, url: string): Promise<Fix> => {
       for (let round = 0; ; round++) {
+        if (round > 0) await sleep(pollMs, signal);
         const check = await waitForSonar(job, url);
         if (!check) return { outcome: "pr_opened", prUrl: url, reason: "no SonarQube check reported" };
         if (check.bucket === "pass") {
