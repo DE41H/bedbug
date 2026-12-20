@@ -16,3 +16,7 @@
 
 - Validate requested report dates and return a clear error when no run or report exists for that night.
 - Verify the full nightly workflow against a configured target, including container startup, Tirion PR creation, SonarQube gating, Discord delivery, and crash recovery.
+
+## Model providers
+
+- Support OpenAI and Gemini API keys alongside Anthropic: Omega's `createProviderFromModel` already routes `openai:` and `gemini:` model strings and reads `OPENAI_API_KEY` and `GEMINI_API_KEY`, so add those keys to `config/.env.example`, document the model strings, and verify structured output for `containerize` and `triage` on each provider.
