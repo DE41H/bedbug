@@ -1,4 +1,4 @@
-import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const lockPath = join("db", "run.lock");
@@ -31,6 +31,24 @@ function readLock(): string | undefined {
   }
 }
 
+function livePid(content: string | undefined, bootId: string): number | undefined {
+  if (content === undefined) return undefined;
+  const [pidText = "", lockBootId = ""] = content.trim().split(" ");
+  const pid = Number(pidText);
+  return lockBootId === bootId && Number.isInteger(pid) && pid > 0 && isAlive(pid) ? pid : undefined;
+}
+
+export const runningPid = (): number | undefined => livePid(readLock(), readBootId());
+
+export function lockTakenAt(): Date | undefined {
+  try {
+    return statSync(lockPath).mtime;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 export function acquireLock(): boolean {
   mkdirSync("db", { recursive: true });
   const bootId = readBootId();
@@ -46,9 +64,8 @@ export function acquireLock(): boolean {
       }
       const content = readLock();
       if (content === undefined) continue;
-      const [pidText = "", lockBootId = ""] = content.trim().split(" ");
-      const pid = Number(pidText);
-      if (lockBootId === bootId && Number.isInteger(pid) && pid > 0 && isAlive(pid)) {
+      const pid = livePid(content, bootId);
+      if (pid !== undefined) {
         console.error(`another bb run is already running (pid ${pid})`);
         return false;
       }

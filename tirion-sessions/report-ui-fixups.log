@@ -1,0 +1,21 @@
+tirion: session sess_c4d76f1759ee19d7
+tool: read_slice
+tool: grep, loadSecrets|app\.use|recentEvents|event: line\.event|secretStatus\(\)|row-form|humanOutcomes|\.check |\.field
+tool: read_slice
+tool: apply_patch, src/config.ts
+tool: shell, pnpm typecheck && pnpm build
+tool: apply_patch, docs/DESIGN.md
+All eight fixups are in, and `pnpm typecheck` and `pnpm build` pass. As you asked, I didn't start a server, run curl or open a page, so none of the UI changes have been seen in a browser yet.
+
+1. **Clickjacking:** a new middleware in `src/server.ts` adds the CSP, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` headers to every response, the 403s included. It's described under Isolation in `docs/DESIGN.md`.
+2. **UI no longer changes `process.env`:** `src/config.ts` has a new read-only `discordWebhookUrl()` that reads the file value first, then the environment. That order is now written once and `loadSecrets` uses it too. "Send to Discord" uses `discordWebhookUrl()`, so a later "Run now" reads the current `config/.env` itself.
+3. **"Fixed since last night":** a key from last night only counts as fixed if tonight's finished run for that target has no non-`passed` finding with that key. So a finding that is now `blocked` or `unverified` is no longer listed as fixed. Keys are matched per target.
+4. **Headline:** it now ends with "…; N problems from last night are fixed" (or "1 problem … is fixed") when there are any.
+5. **Skipped fixes:** they moved to a new `## ⏭️ Saved for another night` section, each with its reason. "Needs a human" keeps `gate_failed`, `tirion_failed` and `pr_opened`.
+6. **Secrets layout:** `textField` in `src/ui.ts` now takes an optional label badge and a slot next to the input. The set/not-set pill sits right after the secret's name, the inputs line up in one left-aligned column, and Save/Clear sit on the same row as the input.
+7. **Run log:** the Event column shows the step when the line has one, e.g. `step.started · probe`.
+8. **Discord counts:** zero counts are left out; `passed` always shows. The rest of the message is unchanged.
+
+`docs/DESIGN.md` and `docs/PIPELINE.md` are updated to match. Nothing is committed, and the builds rewrote the git-ignored `dist/` files again.
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: completed in 1m 15s, 6 tool calls, 7 files, claude-opus-5-5, 560,581 input and 8,229 output tokens, $1.09, session sess_c4d76f1759ee19d7

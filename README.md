@@ -7,7 +7,7 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 - Boots each target API repository in a rootless Podman pod.
 - Probes the running API and checks its README, HTML, and OpenAPI docs against it.
 - Sends confirmed findings to Tirion to open draft PRs, marking them ready only after SonarQube passes.
-- Posts a Morning Report to Discord and serves it in a local web UI.
+- Posts a release-notes-style Morning Report to Discord and serves it in a local control panel.
 
 ## Requirements
 
@@ -37,7 +37,8 @@ Overnight API and documentation checker with automated, SonarQube-gated fix PRs.
 - `bb upgrade`: Install the latest published `@de41h/bedbug` version globally using npm.
 - `bb run`: Check all targets now and print the Morning Report.
 - `bb report --night YYYY-MM-DD`: Rebuild a night's report; add `--send` to post it to Discord or update the night's existing Discord message.
-- `bb ui`: Start the local web UI on `http://127.0.0.1:4848`; set `uiUrl` in `config/bedbug.yaml` when the Discord link should point elsewhere (its host is also accepted by the UI, which rejects requests for any other `Host`).
+- `bb ui`: Start the local control panel on `http://127.0.0.1:4848`: run or stop Bedbug, follow tonight's run log, read and resend reports, and edit targets, settings and secrets without the CLI (saving rewrites `config/bedbug.yaml` without its comments; secrets show only set or not set). Set `uiUrl` in `config/bedbug.yaml` when the Discord link should point elsewhere (its host is also accepted by the UI, which rejects requests for any other `Host` and cross-site form posts).
+- A run stopped from the control panel resumes on the next run, which removes its leftover pod.
 - Only one `bb run` runs at a time; a second one exits 1 while `db/run.lock` names a live pid from the current boot.
 - A night runs from noon to noon and is named after the evening it starts, so a 01:00 run on 2026-12-21 belongs to night `2026-12-20`.
 - Report times use the host's local time zone.
