@@ -1,0 +1,32 @@
+tirion: session sess_c4d76f1759ee19d7
+tool: task_stop, 20
+tool: read_slice, src/ui.ts
+tool: read_slice, src/discord.ts
+tool: apply_patch, docs/DESIGN.md
+tool: apply_patch, docs/PIPELINE.md
+tool: apply_patch, README.md
+tool: shell, pnpm typecheck && pnpm build
+tool: apply_patch, docs/DESIGN.md, failed: expected_sha256 not provided and no read_slice snapshot found; the lines around the match are under current_text, and an edit within them needs no read
+tool: apply_patch, docs/PIPELINE.md, failed: expected_sha256 not provided and no read_slice snapshot found; the lines around the match are under current_text, and an edit within them needs no read
+tool: apply_patch, docs/DESIGN.md
+Parts A and B are both in, and the docs are updated. `pnpm typecheck` and `pnpm build` pass on the final code. I didn't run the UI or open a page, as you asked, so none of the pages, forms, Run now / Stop run, or the Discord send have been tried yet. That's still for you to test. Nothing is committed.
+
+**Files changed**
+- `src/reporter.ts`: the report now reads like GitHub release notes. It has the `🌙 Night of <night>` title, the headline as a quote, a bold summary line, and only the sections that have something in them (🚀 🐛 📚 ✅ 🧪 🚧 🧰 📊). Confirmed findings are tagged `**new**` or "still here since X, seen N nights". If targets ran but nothing was found, it shows one quiet-night line. There are now 12 closing lines, and target text is escaped exactly as before.
+- `src/db.ts`: added one query (`confirmedHistory`) that gets every finding's first night and night count at once, not one query per finding. The fixed-since-last-night list reuses the existing per-night and per-run lookups.
+- `src/discord.ts`: rewritten in the same voice, with the title line, headline, one-line counts, and 🚀/🐛/📚/✅ lists. It keeps the shrink loop, the 2000-character limit and `allowed_mentions`.
+- `src/lock.ts`: added `runningPid()` and `lockTakenAt()`; `acquireLock` now uses the same lock-reading code.
+- `src/config.ts`: exports `Config` and `Target`, and adds `saveConfig` and `saveSecrets` (both write atomically; `.env` is set to mode 600), plus a set/not-set check for the secrets page.
+- `src/ui.ts` (new): page layout, the light/dark stylesheet, one shared `escapeHtml`, form helpers, and the coloured labels in reports.
+- `src/server.ts`: the control panel pages (Overview, Reports, Targets, Settings, Secrets), plus Run now / Stop run and Send to Discord. Every POST redirects back with a message, and also has to pass the same-origin check. Config is loaded on every request, and a broken config shows an error page.
+- `src/cli.ts`: `createServer(db, port)`; the allowed hosts are now worked out on each request.
+- Docs: `docs/DESIGN.md`, `docs/PIPELINE.md`, `README.md`, `docs/TODO.md` (the delivered Web UI item is removed) and `src/AGENTS.md`.
+
+**Assumptions**
+- **Secrets are written in single quotes**, so a value containing a single quote or a newline is rejected.
+- **"No targets" in the setup checklist** means only the example target is configured, since the config can't have zero targets.
+- **The model-key check** picks the key from the model's provider prefix (`anthropic:`, `openai:`, `gemini:`).
+- **The report page leaves out the Markdown title**, because the card header already shows the night.
+
+One side effect: my earlier test server, which got blocked, has already exited, and the builds also rewrote the git-ignored `dist/` files.
+tirion: completed in 1m 30s, 8 tool calls, 7 files, claude-opus-5-5, 407,437 input and 10,293 output tokens, $1.12, session sess_c4d76f1759ee19d7

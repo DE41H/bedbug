@@ -9,7 +9,6 @@
 
 ## Web UI
 
-- Expand the local web UI into a complete information and control panel for starting, monitoring, resuming, and stopping runs and accessing reports without the CLI.
 - Keep the control panel bound to localhost by default and define access protections before exposing any run-control endpoints beyond the local machine.
 
 ## Workflow coverage

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { clip, parse, severityRank } from "./contracts.ts";
 import type { Db } from "./db.ts";
-import { escapeMarkdown, headline, type MorningReport, plural, prLabels } from "./reporter.ts";
+import { escapeMarkdown, headline, isNewFinding, type MorningReport, plural } from "./reporter.ts";
 
 type DiscordOptions = { webhookUrl: string; db: Db; uiUrl: string };
 
@@ -10,31 +10,37 @@ const discordLimit = 2000;
 
 function discordMessage(report: MorningReport, uiUrl: string): string {
   const { api, docs } = report.findings;
+  const ready = report.prs.pr_ready;
+  const needsHuman = report.prs.gate_failed.length + report.prs.tirion_failed.length;
+  const countParts: [number, string][] = [
+    [api.length, plural(api.length, "bug")],
+    [docs.length, `${docs.length} docs drift`],
+    [ready.length, `${ready.length} ready`],
+    [report.resolved.length, `${report.resolved.length} fixed`],
+    [needsHuman, `${needsHuman} need a human`],
+    [report.checks.length, `${report.checks.length} couldn't check`],
+  ];
   const counts = [
-    `Confirmed: ${api.length} API, ${docs.length} docs`,
-    `PRs: ${report.prs.pr_ready.length} ready, ${report.prs.gate_failed.length} gate failed, ${report.prs.tirion_failed.length} Tirion failed`,
-    `Blocked or unverified: ${report.checks.length}`,
-    `Passed: ${report.targets.reduce((sum, target) => sum + target.counts.passed, 0)}`,
+    ...countParts.flatMap(([count, text]) => (count ? [text] : [])),
+    `${report.targets.reduce((sum, target) => sum + target.counts.passed, 0)} passed`,
   ].join(" · ");
-  const topFindings = [...api, ...docs].sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
-  const topPrs = (["pr_ready", "gate_failed", "tirion_failed"] as const).flatMap((outcome) => report.prs[outcome]);
-  const list = (title: string, lines: string[]): string[] => (lines.length ? ["", `**${title}**`, ...lines] : []);
+  const bySeverity = (list: MorningReport["resolved"]) => [...list].sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
+  const subject = (target: string, title: string): string => `${escapeMarkdown(clip(target, 40))}: ${escapeMarkdown(clip(title, 120))}`;
+  const findingLines = (list: MorningReport["resolved"], limit: number): string[] =>
+    bySeverity(list)
+      .slice(0, limit)
+      .map((finding) => `- **${finding.severity ?? "unrated"}** ${subject(finding.target, finding.title)}${isNewFinding(report, finding) ? " (new)" : ""}`);
+  const list = (label: string, lines: string[]): string[] => (lines.length ? ["", label, ...lines] : []);
   const build = (limit: number): string =>
     [
-      `**Bedbug Morning Report · ${report.night}**`,
+      `🌙 **Bedbug · Night of ${report.night}**`,
       headline(report),
       counts,
       ...(report.mishaps.length ? [`Bedbug itself hit ${plural(report.mishaps.length, "snag")}; details in the full report.`] : []),
-      ...list(
-        "Top findings",
-        topFindings
-          .slice(0, limit)
-          .map((finding) => `- **${finding.severity ?? "unrated"}** ${escapeMarkdown(clip(finding.target, 40))}: ${escapeMarkdown(clip(finding.title, 120))}`),
-      ),
-      ...list(
-        "Pull requests",
-        topPrs.slice(0, limit).map((pr) => `- ${prLabels[pr.outcome]}: ${escapeMarkdown(clip(pr.title, 120))}${pr.prUrl ? ` <${pr.prUrl}>` : ""}`),
-      ),
+      ...list("🚀 **Ready**", ready.slice(0, limit).map((pr) => `- ${subject(pr.target, pr.title)}${pr.prUrl ? ` <${pr.prUrl}>` : ""}`)),
+      ...list("🐛 **Bugs**", findingLines(api, limit)),
+      ...list("📚 **Docs**", findingLines(docs, limit)),
+      ...list("✅ **Fixed**", bySeverity(report.resolved).slice(0, limit).map((finding) => `- ${subject(finding.target, finding.title)}`)),
       "",
       `Full report: <${uiUrl.replace(/\/+$/, "")}/night/${report.night}>`,
     ].join("\n");

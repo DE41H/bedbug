@@ -5,6 +5,8 @@ import type { ReportStep } from "./agents.ts";
 import { type CheckStatus, CheckStatus as CheckStatuses, clip, type Finding, parseJson, type Severity, severityRank, type TriageItem } from "./contracts.ts";
 import type { Db } from "./db.ts";
 
+type RunRecord = ReturnType<Db["runsForNight"]>[number];
+
 type Outcome = TriageItem["fix"]["outcome"];
 type TargetStatus = "finished" | "failed" | "unfinished";
 export const mishapKinds = ["failed", "step failed", "resumed", "unfinished", "podman", "cleanup", "skipped"] as const;
@@ -19,6 +21,8 @@ type ReportFinding = {
   severity?: Severity;
   detail?: string;
   where?: string;
+  firstSeen?: string;
+  seenNights?: number;
 };
 
 type ReportPr = {
@@ -53,6 +57,8 @@ export type MorningReport = {
   findings: { api: ReportFinding[]; docs: ReportFinding[] };
   prs: Record<Outcome, ReportPr[]>;
   checks: ReportFinding[];
+  resolved: ReportFinding[];
+  previousNight?: string;
   mishaps: Mishap[];
 };
 
@@ -68,7 +74,7 @@ const LogLine = z
     errors: z.array(z.string()).optional(),
   })
   .describe("run log line");
-type LogLine = z.infer<typeof LogLine>;
+export type LogLine = z.infer<typeof LogLine>;
 
 const runsDir = "runs";
 
@@ -97,12 +103,20 @@ const closings = [
   "Bedbug is going back to sleep. Poke it if anything above looks wrong.",
   "Every line above has evidence behind it. Feel free to check our work.",
   "The night shift is over. Over to you.",
+  "Bedbug read the docs so you don't have to. Someone should.",
+  "All findings reproducible. All opinions Bedbug's own.",
+  "The endpoints have been interviewed. Some of them lied.",
+  "Filed under: things that worked on someone's laptop.",
+  "Bedbug does not merge. Bedbug merely suggests, firmly.",
+  "If a 500 happens at 3 am and nobody is awake, Bedbug still writes it down.",
+  "Report complete. The pods have been tidied and the lights are off.",
 ];
 
 export const plural = (count: number, word: string, pluralWord = `${word}s`): string => `${count} ${count === 1 ? word : pluralWord}`;
 const flat = (text: string): string => text.replace(/\\\r?\n/g, " ").replace(/\s+/g, " ").trim();
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" });
-const clock = (iso: string): string => clockFormat.format(new Date(iso));
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+export const clock = (iso: string): string => clockFormat.format(new Date(iso));
 const span = (from: string | undefined, to: string | undefined): number | undefined =>
   from && to ? Date.parse(to) - Date.parse(from) : undefined;
 
@@ -147,7 +161,7 @@ function readLog(path: string): LogLine[] {
     });
 }
 
-function runLogs(night: string): Map<string, LogLine[]> {
+export function runLogs(night: string): Map<string, LogLine[]> {
   const pattern = new RegExp(`^${night}-([a-z0-9]+)\\.jsonl$`);
   return new Map(
     (existsSync(runsDir) ? readdirSync(runsDir) : []).flatMap((file) => {
@@ -172,6 +186,13 @@ function toReportFinding(target: string, finding: Finding, severity = finding.se
   };
 }
 
+function runResults(db: Db, run: RunRecord): { findings: Finding[]; triage: TriageItem[] } {
+  const body = db.reportFor(run.id);
+  return { findings: body?.findings.findings ?? db.findingsForRun(run.id), triage: body?.triage.items ?? [] };
+}
+
+const severityFor = (triage: TriageItem[], key: string): Severity | undefined => triage.find((item) => item.findingKey === key)?.severity;
+
 export function buildMorningReport(db: Db, night: string): MorningReport {
   const runs = db.runsForNight(night);
   const logs = runLogs(night);
@@ -187,9 +208,7 @@ export function buildMorningReport(db: Db, night: string): MorningReport {
   const mishaps: Mishap[] = [];
 
   for (const run of runs) {
-    const body = db.reportFor(run.id);
-    const runFindings = body?.findings.findings ?? db.findingsForRun(run.id);
-    const triage = body?.triage.items ?? [];
+    const { findings: runFindings, triage } = runResults(db, run);
     const firstLog = logs.get(run.id)?.[0]?.at;
     const startedAt = firstLog && firstLog < run.started_at ? firstLog : run.started_at;
     const status: TargetStatus = run.status === "running" ? "unfinished" : run.status;
@@ -197,8 +216,7 @@ export function buildMorningReport(db: Db, night: string): MorningReport {
     const counts = Object.fromEntries(CheckStatuses.options.map((name) => [name, 0])) as Record<CheckStatus, number>;
     for (const finding of runFindings) {
       counts[finding.status]++;
-      const severity = triage.find((item) => item.findingKey === finding.key)?.severity;
-      if (finding.status !== "passed") findings.push(toReportFinding(run.target, finding, severity));
+      if (finding.status !== "passed") findings.push(toReportFinding(run.target, finding, severityFor(triage, finding.key)));
     }
     for (const item of triage) {
       prs.push({
@@ -232,7 +250,24 @@ export function buildMorningReport(db: Db, night: string): MorningReport {
   }
 
   const bySeverity = (a: ReportFinding, b: ReportFinding): number => severityRank(b.severity) - severityRank(a.severity) || a.target.localeCompare(b.target);
-  const confirmed = findings.filter((finding) => finding.status === "confirmed").sort(bySeverity);
+  const history = db.confirmedHistory(night);
+  const confirmed = findings
+    .filter((finding) => finding.status === "confirmed")
+    .sort(bySeverity)
+    .map((finding) => ({ ...finding, ...history.get(finding.key) }));
+  const findingId = (target: string, key: string): string => JSON.stringify([target, key]);
+  const presentTonight = new Set(findings.map((finding) => findingId(finding.target, finding.key)));
+  const finishedTargets = new Set(targets.filter((target) => target.status === "finished").map((target) => target.target));
+  const previousNight = db.nights().find((candidate) => candidate < night);
+  const resolved = (previousNight ? db.runsForNight(previousNight) : [])
+    .filter((run) => finishedTargets.has(run.target))
+    .flatMap((run) => {
+      const { findings: previousFindings, triage } = runResults(db, run);
+      return previousFindings
+        .filter((finding) => finding.status === "confirmed" && !presentTonight.has(findingId(run.target, finding.key)))
+        .map((finding) => toReportFinding(run.target, finding, severityFor(triage, finding.key)));
+    })
+    .sort(bySeverity);
   const startedAt = [...targets.map((target) => target.startedAt), ...events.slice(0, 1).map((line) => line.at)].sort()[0];
   const finishedAt = targets.flatMap((target) => (target.finishedAt ? [target.finishedAt] : [])).sort().at(-1);
   const durationMs = span(startedAt, finishedAt);
@@ -245,6 +280,8 @@ export function buildMorningReport(db: Db, night: string): MorningReport {
     findings: { api: confirmed.filter((finding) => finding.category === "api"), docs: confirmed.filter((finding) => finding.category === "docs") },
     prs: Object.fromEntries(outcomes.map((outcome) => [outcome, prs.filter((pr) => pr.outcome === outcome)])) as Record<Outcome, ReportPr[]>,
     checks: findings.filter((finding) => finding.status === "blocked" || finding.status === "unverified").sort(bySeverity),
+    resolved,
+    ...(previousNight ? { previousNight } : {}),
     mishaps,
   };
 }
@@ -261,12 +298,14 @@ export function headline(report: MorningReport): string {
   const ready = report.prs.pr_ready.length;
   const gated = report.prs.gate_failed.length;
   const unfinished = report.targets.filter((target) => target.status !== "finished").length;
+  const fixed = report.resolved.length;
   return sentence(
     [
       `Bedbug checked ${plural(report.targets.length, "target")} overnight and ${problems.length ? `confirmed ${problems.join(" and ")}` : "found nothing broken"}`,
       ready ? `${plural(ready, "fix", "fixes")} ${ready === 1 ? "is" : "are"} ready for review` : problems.length ? "no fix is ready for review yet" : "",
       gated ? `${plural(gated, "pull request")} failed the SonarQube gate` : "",
       unfinished ? `${plural(unfinished, "run")} did not finish` : "",
+      fixed ? `${plural(fixed, "problem")} from last night ${fixed === 1 ? "is" : "are"} fixed` : "",
     ].filter(Boolean),
   );
 }
@@ -276,29 +315,55 @@ const closing = (night: string): string =>
 
 const listItem = (lines: string[]): string => lines.join("  \n");
 
-const findingLines = (finding: ReportFinding, label: string): string => listItem([
-  `- **${label}** ${escapeMarkdown(finding.target)}: ${escapeMarkdown(finding.title)}${finding.where ? ` · ${codeSpan(finding.where)}` : ""}`,
+const findingLine = (lead: string, finding: ReportFinding, note = ""): string => listItem([
+  `* ${lead}${escapeMarkdown(finding.target)}: ${escapeMarkdown(finding.title)}${finding.where ? ` · ${codeSpan(finding.where)}` : ""}${note}`,
   ...(finding.detail ? [`  ${escapeMarkdown(finding.detail)}`] : []),
 ]);
 
-const prLines = (pr: ReportPr): string => listItem([
-  `- **${pr.severity}** ${escapeMarkdown(pr.target)}: ${escapeMarkdown(pr.title)} · ${pr.prUrl ? `<${pr.prUrl}>` : "no pull request"}`,
-  `  Root cause: ${escapeMarkdown(pr.rootCause)}`,
-  ...(pr.reason ? [`  Why: ${escapeMarkdown(pr.reason)}`] : []),
-]);
+export const isNewFinding = (report: MorningReport, finding: ReportFinding): boolean => finding.firstSeen === report.night;
+const severityLabel = (finding: ReportFinding): string => `**${finding.severity ?? "unrated"}** `;
 
-const section = (title: string, items: string[], empty: string): string[] => ["", `## ${title}`, "", ...(items.length ? items : [empty])];
+const confirmedLine = (report: MorningReport) => (finding: ReportFinding): string =>
+  findingLine(
+    `${severityLabel(finding)}${isNewFinding(report, finding) ? "**new** " : ""}`,
+    finding,
+    finding.firstSeen && !isNewFinding(report, finding) ? ` · still here since ${finding.firstSeen}, seen ${plural(finding.seenNights ?? 1, "night")}` : "",
+  );
+
+const prLink = (pr: ReportPr): string => (pr.prUrl ? `<${pr.prUrl}>` : "no pull request");
+const prDetails = (pr: ReportPr): string[] => [`  Root cause: ${escapeMarkdown(pr.rootCause)}`, ...(pr.reason ? [`  Why: ${escapeMarkdown(pr.reason)}`] : [])];
+
+const readyLine = (pr: ReportPr): string =>
+  listItem([`* Fix ${escapeMarkdown(pr.title)} by @tirion in ${prLink(pr)} · **${pr.severity}** · ${escapeMarkdown(pr.target)}`, ...prDetails(pr)]);
+
+const humanLine = (pr: ReportPr): string =>
+  listItem([`* **${pr.severity}** ${escapeMarkdown(pr.target)}: ${escapeMarkdown(pr.title)} · ${prLabels[pr.outcome]} · ${prLink(pr)}`, ...prDetails(pr)]);
+
+const savedLine = (pr: ReportPr): string =>
+  listItem([`* **${pr.severity}** ${escapeMarkdown(pr.target)}: ${escapeMarkdown(pr.title)}`, `  Why: ${escapeMarkdown(pr.reason ?? "no reason recorded")}`]);
+
+const humanOutcomes: Outcome[] = ["gate_failed", "tirion_failed", "pr_opened"];
+
+const section = (title: string, items: string[]): string[] => (items.length ? ["", `## ${title}`, "", ...items] : []);
 
 export function renderMarkdown(report: MorningReport): string {
-  const timing = [
+  const { api, docs } = report.findings;
+  const passed = report.targets.reduce((sum, target) => sum + target.counts.passed, 0);
+  const window =
+    report.startedAt && report.finishedAt
+      ? `${timeFormat.format(new Date(report.startedAt))} → ${clock(report.finishedAt)}`
+      : report.startedAt
+        ? `started ${clock(report.startedAt)}`
+        : "";
+  const summary = [
     plural(report.targets.length, "target"),
-    report.startedAt ? `started ${clock(report.startedAt)}` : "",
-    report.finishedAt ? `finished ${clock(report.finishedAt)}` : "",
-    report.durationMs === undefined ? "" : `took ${formatDuration(report.durationMs)}`,
+    window,
+    report.durationMs === undefined ? "" : formatDuration(report.durationMs),
+    `${plural(passed, "check")} passed`,
   ].filter(Boolean);
+  const foundAnything = [api, docs, report.resolved, report.checks, ...outcomes.map((outcome) => report.prs[outcome])].some((list) => list.length);
   const table = report.targets.length
     ? [
-        "",
         "| Target | Status | Started | Took | Confirmed | Unverified | Blocked | Passed |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
         ...report.targets.map(
@@ -307,32 +372,31 @@ export function renderMarkdown(report: MorningReport): string {
         ),
       ]
     : [];
-  const prItems = outcomes.flatMap((outcome) =>
-    report.prs[outcome].length ? ["", `### ${prLabels[outcome]}`, "", ...report.prs[outcome].map(prLines)] : [],
-  );
-  const severityLines = (finding: ReportFinding): string => findingLines(finding, finding.severity ?? "unrated");
   return [
-    `# Morning Report for ${report.night}`,
+    `# 🌙 Night of ${report.night}`,
     "",
-    headline(report),
-    "",
-    timing.join(" · "),
-    ...table,
-    ...section("API findings", report.findings.api.map(severityLines), "No confirmed API problems. The endpoints behaved."),
-    ...section("Docs findings", report.findings.docs.map(severityLines), "No confirmed docs problems. The docs match the API."),
-    ...section("Pull requests", prItems.slice(1), "No pull requests this time."),
+    `> ${headline(report)}`,
+    ...(report.targets.length ? ["", `**${summary.join(" · ")}**`] : []),
+    ...(report.targets.length && !foundAnything ? ["", "🎉 Quiet night. Every endpoint behaved and the docs told the truth."] : []),
+    ...section("🚀 Ready for review", report.prs.pr_ready.map(readyLine)),
+    ...section("🐛 Bugs found", api.map(confirmedLine(report))),
+    ...section("📚 Docs drift", docs.map(confirmedLine(report))),
     ...section(
-      "Blocked or unverified checks",
-      report.checks.map((finding) => findingLines(finding, finding.status)),
-      "Nothing blocked or unverified: every check reached a verdict.",
+      "✅ Fixed since last night",
+      report.resolved.map((finding) => findingLine(severityLabel(finding), finding, ` · confirmed on ${report.previousNight ?? "the previous night"}`)),
     ),
+    ...section("🧪 Needs a human", humanOutcomes.flatMap((outcome) => report.prs[outcome]).map(humanLine)),
+    ...section("⏭️ Saved for another night", report.prs.skipped.map(savedLine)),
+    ...section("🚧 Couldn't check", report.checks.map((finding) => findingLine(`**${finding.status}** `, finding))),
     ...section(
-      "What went wrong with Bedbug",
-      report.mishaps.map((mishap) => `- **${mishap.kind}** ${escapeMarkdown(mishap.message)}${mishap.at ? ` (${clock(mishap.at)})` : ""}`),
-      "Nothing. Bedbug had an uneventful night.",
+      "🧰 Under the hood",
+      report.mishaps.map((mishap) => `* **${mishap.kind}** ${escapeMarkdown(mishap.message)}${mishap.at ? ` (${clock(mishap.at)})` : ""}`),
     ),
+    ...section("📊 Scoreboard", table),
     "",
     "---",
+    "",
+    `**Full night log**: ${codeSpan(`runs/${report.night}-*.jsonl`)}`,
     "",
     `_${closing(report.night)}_`,
     "",

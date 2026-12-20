@@ -24,6 +24,9 @@ type ActionRow = {
 
 type BodyRow = { body: string };
 
+type HistoryRow = { key: string; first_night: string; nights: number };
+export type FindingHistory = { firstSeen: string; seenNights: number };
+
 const schema = `
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
@@ -96,6 +99,14 @@ export function openDb() {
      ON CONFLICT (run_id) DO UPDATE SET body = excluded.body, created_at = excluded.created_at`,
   );
   const selectReport = db.prepare("SELECT body FROM reports WHERE run_id = ?");
+  const selectHistory = db.prepare(
+    `SELECT f.key AS key, MIN(r.night) AS first_night, COUNT(DISTINCT r.night) AS nights
+     FROM run_findings f JOIN runs r ON r.id = f.run_id
+     WHERE f.status = 'confirmed' AND r.night <= ? AND f.key IN (
+       SELECT tonight.key FROM run_findings tonight JOIN runs tonight_run ON tonight_run.id = tonight.run_id
+       WHERE tonight_run.night = ? AND tonight.status = 'confirmed')
+     GROUP BY f.key`,
+  );
 
   return {
     startRun(id: string, night: string, target: string): void {
@@ -147,6 +158,11 @@ export function openDb() {
     reportFor(runId: string): ReportBody | undefined {
       const row = selectReport.get(runId) as BodyRow | undefined;
       return row ? (JSON.parse(row.body) as ReportBody) : undefined;
+    },
+    confirmedHistory(night: string): Map<string, FindingHistory> {
+      return new Map(
+        (selectHistory.all(night, night) as HistoryRow[]).map((row) => [row.key, { firstSeen: row.first_night, seenNights: Number(row.nights) }]),
+      );
     },
     close(): void {
       db.close();

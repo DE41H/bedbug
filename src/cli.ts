@@ -151,8 +151,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (command.command === "ui") {
-    const allowedHosts = [`127.0.0.1:${command.port}`, `localhost:${command.port}`, new URL(loadConfig().uiUrl).host];
-    serve(createServer(openDb(), allowedHosts), command.port);
+    serve(createServer(openDb(), command.port), command.port);
     console.log(`Bedbug UI on http://127.0.0.1:${command.port}`);
     return 0;
   }

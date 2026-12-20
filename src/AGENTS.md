@@ -5,8 +5,8 @@ TypeScript source modules executed directly by Node >= 26 with built-in type str
 ## Files
 
 - `cli.ts`: CLI entry point for `init`, `upgrade`, `run`, `report`, and `ui`; prints errors as one line.
-- `lock.ts`: Boot-aware `db/run.lock` held by `bb run`.
-- `config.ts`: Loads and validates `config/bedbug.yaml` (including GitHub target URLs and `repoSlug`); parses `config/.env` without putting Bedbug secrets in `process.env`.
+- `lock.ts`: Boot-aware `db/run.lock` held by `bb run`; `runningPid` and `lockTakenAt` for the web UI.
+- `config.ts`: Loads, validates and atomically saves `config/bedbug.yaml` (including GitHub target URLs and `repoSlug`); parses `config/.env` without putting Bedbug secrets in `process.env`; `saveSecrets` edits allowed secret names.
 - `contracts.ts`: Zod step contracts, finding keys and builders, real-path workspace confinement, boundary parsing, and shared helpers (`now`, `clip`, `severityRank`, `parseJson`, `idPattern`).
 - `db.ts`: SQLite schema (`runs`, `run_findings`, `actions`, `reports`) and prepared statements.
 - `night.ts`: `runNight` loop over targets with a per-target abort signal and deadline, and resume of unfinished runs from checkpoints.
@@ -21,7 +21,8 @@ TypeScript source modules executed directly by Node >= 26 with built-in type str
 - `fixer.ts`: Fix step orchestrating Tirion, pull requests, and the SonarQube gate.
 - `reporter.ts`: Report step, Morning Report builder, and Markdown renderer.
 - `discord.ts`: Discord message builder and webhook delivery.
-- `server.ts`: Hono web UI bound to `127.0.0.1` that rejects unknown `Host` headers.
+- `server.ts`: Hono control panel routes bound to `127.0.0.1` that reject unknown `Host` headers and cross-site POSTs.
+- `ui.ts`: Control panel layout, stylesheet, `escapeHtml`, and form/report view helpers.
 
 ## Rules
 
