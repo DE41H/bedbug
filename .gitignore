@@ -4,6 +4,8 @@ dist/
 bedbug.yaml
 db/*.sqlite*
 db/checkpoints/
+db/run.lock
+db/run.lock.*
 pods/*
 !pods/.gitkeep
 !pods/AGENTS.md

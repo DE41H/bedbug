@@ -5,11 +5,11 @@ import type { ReportStep } from "./agents.ts";
 import { type CheckStatus, CheckStatus as CheckStatuses, type Finding, Severity, type TriageItem, parse } from "./contracts.ts";
 import type { Db } from "./db.ts";
 
-export type Outcome = TriageItem["fix"]["outcome"];
-export type TargetStatus = "finished" | "failed" | "unfinished";
-export type MishapKind = "failed" | "step failed" | "resumed" | "unfinished" | "podman" | "cleanup" | "skipped";
+type Outcome = TriageItem["fix"]["outcome"];
+type TargetStatus = "finished" | "failed" | "unfinished";
+type MishapKind = "failed" | "step failed" | "resumed" | "unfinished" | "podman" | "cleanup" | "skipped";
 
-export type ReportFinding = {
+type ReportFinding = {
   target: string;
   key: string;
   category: Finding["category"];
@@ -20,7 +20,7 @@ export type ReportFinding = {
   where?: string;
 };
 
-export type ReportPr = {
+type ReportPr = {
   target: string;
   findingKey: string;
   title: string;
@@ -31,7 +31,7 @@ export type ReportPr = {
   reason?: string;
 };
 
-export type TargetSummary = {
+type TargetSummary = {
   target: string;
   runId: string;
   status: TargetStatus;
@@ -41,7 +41,7 @@ export type TargetSummary = {
   counts: Record<CheckStatus, number>;
 };
 
-export type Mishap = { kind: MishapKind; message: string; at?: string };
+type Mishap = { kind: MishapKind; message: string; at?: string };
 
 export type MorningReport = {
   night: string;
@@ -55,7 +55,8 @@ export type MorningReport = {
   mishaps: Mishap[];
 };
 
-export type DiscordOptions = { webhookUrl: string; db: Db; uiUrl: string; fetch?: typeof fetch };
+type DiscordOptions = { webhookUrl: string; db: Db; uiUrl: string; fetch?: typeof fetch };
+type DiscordDelivery = { messageId: string; action: "posted" | "edited" };
 
 const LogLine = z
   .looseObject({
@@ -72,7 +73,7 @@ const LogLine = z
 type LogLine = z.infer<typeof LogLine>;
 const DiscordMessage = z.object({ id: z.string().min(1) }).describe("Discord message");
 
-export const prLabels: Record<Outcome, string> = {
+const prLabels: Record<Outcome, string> = {
   pr_ready: "Ready for review",
   gate_failed: "SonarQube gate failed",
   tirion_failed: "Tirion could not fix",
@@ -101,16 +102,17 @@ const closings = [
 
 const discordLimit = 2000;
 const rank = (severity: Severity | undefined): number => (severity ? Severity.options.indexOf(severity) : -1);
-const plural = (count: number, word: string): string => `${count} ${count === 1 ? word : `${word}s`}`;
+const plural = (count: number, word: string, pluralWord = `${word}s`): string => `${count} ${count === 1 ? word : pluralWord}`;
 const flat = (text: string): string => text.replace(/\\\r?\n/g, " ").replace(/\s+/g, " ").trim();
 const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
-const clock = (iso: string): string => `${iso.slice(11, 16)} UTC`;
+const clockFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" });
+const clock = (iso: string): string => clockFormat.format(new Date(iso));
 const span = (from: string | undefined, to: string | undefined): number | undefined =>
   from && to ? Date.parse(to) - Date.parse(from) : undefined;
 
-export const escapeMarkdown = (text: string): string => flat(text).replace(/[\\`*_~|<>[\]#@]/g, "\\$&");
+const escapeMarkdown = (text: string): string => flat(text).replace(/[\\`*_~|<>[\]#@]/g, "\\$&");
 
-export function codeSpan(text: string): string {
+function codeSpan(text: string): string {
   const value = flat(text);
   const longest = Math.max(0, ...(value.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
@@ -118,7 +120,7 @@ export function codeSpan(text: string): string {
   return `${fence}${pad}${value}${pad}${fence}`;
 }
 
-export function formatDuration(ms: number): string {
+function formatDuration(ms: number): string {
   if (ms < 60_000) return `${Math.round(ms / 1000)} s`;
   const minutes = Math.round(ms / 60_000);
   const hours = Math.floor(minutes / 60);
@@ -270,14 +272,14 @@ export function headline(report: MorningReport): string {
   return sentence(
     [
       `Bedbug checked ${plural(report.targets.length, "target")} overnight and ${problems.length ? `confirmed ${problems.join(" and ")}` : "found nothing broken"}`,
-      ready ? `${plural(ready, "fix")} ${ready === 1 ? "is" : "are"} ready for review` : problems.length ? "no fix is ready for review yet" : "",
+      ready ? `${plural(ready, "fix", "fixes")} ${ready === 1 ? "is" : "are"} ready for review` : problems.length ? "no fix is ready for review yet" : "",
       gated ? `${plural(gated, "pull request")} failed the SonarQube gate` : "",
       unfinished ? `${plural(unfinished, "run")} did not finish` : "",
     ].filter(Boolean),
   );
 }
 
-export const closing = (night: string): string =>
+const closing = (night: string): string =>
   closings[[...night].reduce((sum, char) => sum + char.charCodeAt(0), 0) % closings.length] ?? "";
 
 const listItem = (lines: string[]): string => lines.join("  \n");
@@ -345,7 +347,7 @@ export function renderMarkdown(report: MorningReport): string {
   ].join("\n");
 }
 
-export function discordMessage(report: MorningReport, uiUrl: string): string {
+function discordMessage(report: MorningReport, uiUrl: string): string {
   const { api, docs } = report.findings;
   const counts = [
     `Confirmed: ${api.length} API, ${docs.length} docs`,
@@ -382,30 +384,34 @@ export function discordMessage(report: MorningReport, uiUrl: string): string {
   return clip(build(0), discordLimit);
 }
 
-export async function deliverDiscord(report: MorningReport, options: DiscordOptions): Promise<{ messageId: string; sent: boolean }> {
+export async function deliverDiscord(report: MorningReport, options: DiscordOptions): Promise<DiscordDelivery> {
   const { db } = options;
   const key = `discord:${report.night}`;
+  const body = JSON.stringify({ content: discordMessage(report, options.uiUrl), allowed_mentions: { parse: [] } });
+  const send = async (url: URL, method: "POST" | "PATCH"): Promise<Response> => {
+    try {
+      return await (options.fetch ?? fetch)(url, { method, headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(30_000) });
+    } catch (error) {
+      throw new Error(`Discord webhook request failed (${error instanceof Error ? error.name : "unknown error"})`);
+    }
+  };
   const action = db.getAction(key);
-  if (action?.status === "done" && action.result) return { messageId: action.result, sent: false };
+  if (action?.status === "done" && action.result) {
+    const messageUrl = new URL(options.webhookUrl);
+    messageUrl.pathname = `${messageUrl.pathname.replace(/\/+$/, "")}/messages/${encodeURIComponent(action.result)}`;
+    const edited = await send(messageUrl, "PATCH");
+    if (edited.ok) return { messageId: action.result, action: "edited" };
+    if (edited.status !== 404) throw new Error(`Discord webhook returned ${edited.status} when editing the report`);
+  }
   db.recordIntent(key, "discord");
   const url = new URL(options.webhookUrl);
   url.searchParams.set("wait", "true");
-  let response: Response;
-  try {
-    response = await (options.fetch ?? fetch)(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content: discordMessage(report, options.uiUrl), allowed_mentions: { parse: [] } }),
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch (error) {
-    throw new Error(`Discord webhook request failed (${error instanceof Error ? error.name : "unknown error"})`);
-  }
+  const response = await send(url, "POST");
   if (!response.ok) {
     db.completeAction(key, "failed", `HTTP ${response.status}`);
     throw new Error(`Discord webhook returned ${response.status}`);
   }
   const { id } = parse(DiscordMessage, await response.json());
   db.completeAction(key, "done", id);
-  return { messageId: id, sent: true };
+  return { messageId: id, action: "posted" };
 }

@@ -29,8 +29,8 @@ type Outcome = { kind: "response"; status: number; excerpt: string } | { kind: "
 type Probe = Request & { label: string; requiresAuth: boolean; responses: string[]; example?: Example };
 type FindingInput = Verdict & { location: string; evidence: Evidence[]; reproduction: string };
 
-export type LinkChecker = (url: string) => Promise<FetchResult>;
-export type ProbeInput = {
+type LinkChecker = (url: string) => Promise<FetchResult>;
+type ProbeInput = {
   runId: string;
   target: string;
   baseUrl: string;
@@ -176,7 +176,7 @@ function scanHtml(source: string): Scan {
   };
 }
 
-export function slug(text: string): string {
+function slug(text: string): string {
   return text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
 }
 
@@ -220,7 +220,7 @@ function localPath(url: string): string | undefined {
   }
 }
 
-export function parseCurl(command: string): Request | undefined {
+function parseCurl(command: string): Request | undefined {
   const tokens = [...command.matchAll(/'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+)/g)];
   const start = tokens.findIndex((token) => token[3] === "curl");
   if (start < 0) return undefined;
@@ -309,7 +309,7 @@ function externalFinding(target: string, link: Link, result: FetchResult): Findi
   return docsFinding(target, link, "passed", `External link ${link.url} is reachable`, signature, response);
 }
 
-export async function checkExternalLink(url: string): Promise<FetchResult> {
+async function checkExternalLink(url: string): Promise<FetchResult> {
   const head = await safeFetch(url, { method: "HEAD", timeoutMs: requestTimeoutMs });
   if (head.ok && (head.status === 405 || head.status === 501)) return safeFetch(url, { method: "GET", timeoutMs: requestTimeoutMs });
   return head;
@@ -355,7 +355,7 @@ export async function inventoryDocs(
   return parse(DocsInventory, { schemaVersion: 1, runId, target, links, examples, ...(spec ? { openapiPath: spec } : {}), checks });
 }
 
-export function sample(schema: unknown, depth = 0): unknown {
+function sample(schema: unknown, depth = 0): unknown {
   if (!isRecord(schema)) return undefined;
   if (schema["example"] !== undefined) return schema["example"];
   if (schema["default"] !== undefined) return schema["default"];
@@ -515,10 +515,15 @@ function localBaseUrl(baseUrl: string): string {
   return url.origin;
 }
 
+const refPath = (url: string): string => decodeURIComponent(url.replace(/%(?![0-9A-Fa-f]{2})/g, "%25"));
+
 async function loadSpec(root: string, openapiPath: string): Promise<OpenApi> {
   const path = resolve(root, openapiPath);
   if (!isRealWithin(root, path)) throw new Error(`${openapiPath} is outside the workspace`);
-  return parse(OpenApi, await SwaggerParser.dereference(path));
+  return parse(
+    OpenApi,
+    await SwaggerParser.dereference(path, { resolve: { http: false, file: { canRead: (file: { url: string }) => isRealWithin(root, refPath(file.url)) } } }),
+  );
 }
 
 export async function probeApi({ runId, target, baseUrl, workspace, inventory, logs, signal }: ProbeInput): Promise<Findings> {

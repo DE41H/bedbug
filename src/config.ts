@@ -7,16 +7,24 @@ import { parse } from "./contracts.ts";
 const text = z.string().min(1);
 const count = z.number().int().positive();
 
+const githubUrlPattern = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
+
+export function repoSlug(git: string): string {
+  const match = githubUrlPattern.exec(git);
+  if (!match) throw new Error(`Cannot parse owner/repo from ${git}`);
+  return `${match[1]}/${match[2]}`;
+}
+
 const Target = z.strictObject({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "must match ^[a-z0-9][a-z0-9-]*$"),
-  git: text,
+  git: z.string().regex(githubUrlPattern, "must be a GitHub https or ssh URL"),
   branch: text,
   openapi: text.optional(),
   sonarProject: text.optional(),
   egress: z.boolean().default(false),
 });
 
-export const Config = z
+const Config = z
   .strictObject({
     model: text,
     uiUrl: z.url().default("http://127.0.0.1:4848"),
@@ -46,6 +54,7 @@ const secretNames = {
 } as const;
 
 export function loadConfig(path = "config/bedbug.yaml"): Config {
+  if (!existsSync(path)) throw new Error(`${path} not found; run bb init first`);
   return parse(Config, parseYaml(readFileSync(path, "utf8")));
 }
 

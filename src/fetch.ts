@@ -7,7 +7,7 @@ export type FetchResult =
   | { ok: true; status: number; finalUrl: string }
   | { ok: false; reason: "refused" | "failed" | "timeout"; detail: string; finalUrl: string };
 
-export type SafeFetchOptions = { method: "GET" | "HEAD"; timeoutMs: number };
+type SafeFetchOptions = { method: "GET" | "HEAD"; timeoutMs: number };
 
 const blocked = new BlockList();
 for (const [network, prefix] of [
@@ -35,7 +35,7 @@ for (const [network, prefix] of [
   blocked.addSubnet(network, prefix, "ipv6");
 }
 
-export function isBlockedAddress(address: string): boolean {
+function isBlockedAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 0) return true;
   return blocked.check(address, family === 4 ? "ipv4" : "ipv6");

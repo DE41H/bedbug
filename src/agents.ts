@@ -47,9 +47,9 @@ export type Operations = typeof operations;
 
 export const TriageDraftItem = TriageItem.omit({ fix: true }).describe("TriageDraftItem");
 export type TriageDraftItem = z.infer<typeof TriageDraftItem>;
-export type TriageDraft = { schemaVersion: 1; runId: string; target: string; items: TriageDraftItem[] };
+type TriageDraft = { schemaVersion: 1; runId: string; target: string; items: TriageDraftItem[] };
 
-export type StepContext = {
+type StepContext = {
   runId: string;
   night: string;
   target: Target;
@@ -60,10 +60,10 @@ export type StepContext = {
   deadline: number;
 };
 export type FixStep = (triage: TriageDraft, context: StepContext) => Promise<Triage>;
-export type ReportInput = { findings: Findings; triage: Triage };
+type ReportInput = { findings: Findings; triage: Triage };
 export type ReportStep = (results: ReportInput, context: StepContext) => Promise<JsonObject>;
 
-export type WorkflowDeps = StepContext & {
+type WorkflowDeps = StepContext & {
   config: Config;
   provider: ModelProvider;
   checkpointFile: string;
@@ -233,7 +233,7 @@ export function buildWorkflow(deps: WorkflowDeps) {
     try {
       let baseUrl: string;
       try {
-        await ops.buildImage(plan, workspace, runId, config.limits.targetMinutes * 60_000, signal);
+        await ops.buildImage(plan, config.limits, workspace, runId, config.limits.targetMinutes * 60_000, signal);
         ({ baseUrl } = await ops.startPod(plan, config.limits, runId, target.egress, signal));
         await ops.waitHealthy(baseUrl, plan.healthPath, healthTimeoutMs, signal);
       } catch (error) {

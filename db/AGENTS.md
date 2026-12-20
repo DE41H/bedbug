@@ -15,8 +15,8 @@ Runtime SQLite databases and crash-recovery checkpoints (gitignored).
 
 - `runs`: One row per `(night, target)` with status and timestamps.
 - `run_findings`: Findings per `(run_id, key)` with target, status, severity, title, body, and `seen_at`; indexed by `key` (an older `findings` table is left unused).
-- `run.lock`: Holds the pid of the running `bb run`; removed when it ends, replaced when that pid is dead.
-- `actions`: Idempotency log for external effects (`pr:<key>`, `discord:<night>`).
+- `run.lock`: Holds `<pid> <boot id>` of the running `bb run`, hard-linked from `run.lock.<pid>`; removed when it ends, replaced when that pid is dead or the boot id differs.
+- `actions`: Idempotency log for external effects (`pr:<key>`, `discord:<night>` holding the night's Discord message id).
 - `reports`: Per-run `{ findings, triage }` payload for the Morning Report and web UI.
 
 ## Rules

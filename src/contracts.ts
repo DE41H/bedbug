@@ -106,7 +106,7 @@ export function findingKey(target: string, category: Finding["category"], locati
   return createHash("sha256").update([target, category, location, signature].join("\0")).digest("hex").slice(0, 16);
 }
 
-export function isWithin(root: string, path: string): boolean {
+function isWithin(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel.split(sep)[0] !== ".." && !isAbsolute(rel);
 }

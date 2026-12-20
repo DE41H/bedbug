@@ -13,7 +13,7 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 ## Layout
 
 - `config/`: `bedbug.example.yaml` and `.env.example` (local `bedbug.yaml` and `.env` are gitignored).
-- `bb init`: Copies the packaged config and secrets examples into `config/` under the current working directory without overwriting existing files.
+- `bb init`: Copies the packaged config and secrets examples into `config/` under the current working directory without overwriting existing files, and creates `runs/`.
 - `db/`: Gitignored SQLite databases and crash-recovery checkpoints.
 - `pods/<repo>/`: Gitignored target checkouts, generated container files, and fix worktrees.
 - `runs/`: Committed JSONL run logs and Tirion transcripts (`runs/tirion/`).
@@ -36,7 +36,7 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 ## Configuration
 
 - `config/bedbug.yaml` defines `targets`, `model`, optional `uiUrl`, and `limits`; scheduling is an external cron entry.
-- `targets`: `name`, GitHub git URL (https or ssh), `branch`, optional `openapi` path, optional `sonarProject`, optional `egress` (default `false`).
+- `targets`: `name`, GitHub git URL (`https://github.com/owner/repo`, `git@github.com:owner/repo` or `ssh://git@github.com/owner/repo`, validated at load), `branch`, optional `openapi` path, optional `sonarProject`, optional `egress` (default `false`).
 - `model`: Model identifier used by agent steps.
 - `uiUrl`: Web UI address used for the Discord report link (default `http://127.0.0.1:4848`).
 - `limits`: CPU, memory, pids, `targetMinutes` (the whole budget of one target; example 120), `maxFixes` (new PR attempts per run, default 3), `tirionMinutes` (default 20), and `gateMinutes` (default 20).
@@ -59,11 +59,13 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 
 ## Commands
 
-- `bb init`: Creates `config/bedbug.yaml` and `config/.env` in the current directory when absent.
+- `bb init`: Creates `config/bedbug.yaml` and `config/.env` in the current directory when absent, and `runs/`.
 - `bb upgrade`: Runs `npm install --global @de41h/bedbug@latest`; only upgrades an npm-global installation.
-- `bb run`: Takes `db/run.lock` (exits 1 with `another bb run is already running (pid N)` while its pid is alive, replaces a stale lock), runs tonight's workflow, prints Markdown report, posts to Discord once after all targets if configured (delivery failure does not stop the run), exits 0 if all targets finished or skipped.
-- `bb report [--night YYYY-MM-DD] [--send]`: Rebuilds and prints a night's report (default latest night); `--send` posts to Discord at most once per night, linking to `uiUrl` from the config.
-- `bb ui [--port 4848]`: Serves the web UI on `127.0.0.1`.
+- `bb run`: Takes `db/run.lock` holding `<pid> <boot id>` (written to `db/run.lock.<pid>` and hard-linked into place, so it is never seen empty; exits 1 with `another bb run is already running (pid N)` while that pid is alive in the current boot, replaces a stale lock), runs tonight's workflow, prints Markdown report, posts or updates the night's Discord message after all targets if configured (delivery failure does not stop the run), exits 0 if all targets finished or skipped.
+- `bb report [--night YYYY-MM-DD] [--send]`: Rebuilds and prints a night's report (default latest night); `--send` posts the night's Discord message or edits the existing one, linking to `uiUrl` from the config; a night with no runs prints `No runs recorded for <night>.` to stderr and exits 1 without sending.
+- A missing `config/bedbug.yaml` fails with `config/bedbug.yaml not found; run bb init first`.
+- `bb ui [--port 4848]`: Serves the web UI on `127.0.0.1`, accepting only the `Host` values `127.0.0.1:<port>`, `localhost:<port>` and the host of `uiUrl` (others get 403); loads the config.
+- Errors print one line to stderr and exit 1.
 - Configuration, database, run logs, and target workspaces are resolved relative to the current working directory, not the global npm installation.
 - No daemon exists; scheduling uses an external cron entry.
 
@@ -74,9 +76,10 @@ Architecture, configuration, isolation, and key decisions for Bedbug.
 - No privileged mode, host namespaces, devices, Podman socket, or host env passthrough.
 - Drop capabilities, keep seccomp and SELinux, set `no-new-privileges`.
 - No volume mounts; code is baked into the image and generated files live in `pods/<repo>/generated/`.
-- Enforce CPU, memory, pids, and time limits; publish the API only on `127.0.0.1` with an ephemeral port.
+- Enforce CPU, memory, pids, and time limits (image builds get the CPU and memory limits too); publish the API only on `127.0.0.1` with an ephemeral port.
 - Doc URL checks reject loopback, private, link-local, and metadata addresses on each redirect; the request's own `lookup` refuses a name if any resolved address is blocked and connects only to a checked address, and IP-literal hosts are checked before connecting.
-- Workspace confinement (agent file tools, build files and contexts, OpenAPI files, local doc links) compares real paths, so symlinks cannot escape the repository.
+- Workspace confinement (agent file tools, build files and contexts, OpenAPI files and their `$ref`s, local doc links) compares real paths, so symlinks cannot escape the repository; OpenAPI `$ref`s never fetch URLs.
+- The web UI rejects requests whose `Host` is not an allowed host, blocking DNS rebinding.
 - `.env` files and credentials never enter build contexts.
 - Stop pods before removing them; before building, remove everything labelled `bedbug.target=<target>` (leftovers of crashed runs; safe because of the run lock), and after probing remove the run's own resources. Cleanup never receives the target's abort signal.
 - Tirion runs on the host in a git worktree with its own shell sandbox (`--shell-sandbox best-effort` inside containers without user namespaces).

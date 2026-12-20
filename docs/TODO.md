@@ -4,7 +4,7 @@
 
 - Support Docker alongside Podman while preserving rootless execution, resource limits, network isolation, and safe cleanup.
 - Provide an optional managed daemon or OS service for scheduled runs, status, logs, and restart recovery while retaining one-shot operation.
-- Refine the CLI around clear run, report, UI, and service commands, and expose the command as `bb`.
+- Refine the CLI around clear run, report, UI, and service commands.
 - Publish `@de41h/bedbug` to npm and document the release process after confirming registry scope ownership and credentials.
 
 ## Web UI
@@ -14,7 +14,6 @@
 
 ## Workflow coverage
 
-- Validate requested report dates and return a clear error when no run or report exists for that night.
 - Verify the full nightly workflow against a configured target, including container startup, Tirion PR creation, SonarQube gating, Discord delivery, and crash recovery.
 
 ## Model providers

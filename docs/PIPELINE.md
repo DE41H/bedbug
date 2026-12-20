@@ -6,11 +6,11 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 
 - Each target runs one Omega `defineWorkflow` per night, sequentially across targets.
 - `containerize` (agent): Reuses the repo's Containerfile/Dockerfile, uses a compose API service's `build.context` and `dockerfile`, or generates a Containerfile in `pods/<repo>/` (`ContainerPlan`); `containerfile` never points at a compose file and `buildImage` rejects `.yml`/`.yaml`.
-- `inventory-docs` (tool, parallel with `containerize`): Extracts README/HTML links, `curl` examples, and OpenAPI routes; runs static checks (`DocsInventory`).
-- `probe` (tool, joins 1 and 2): Removes resources labelled for the target, builds and starts the pod, waits for health, runs read-only then mutating probes, checks docs against the live API, captures logs, removes the run's resources (`Findings`). A startup failure's `blocked` finding lists `ContainerPlan.services` and `risks` as evidence, since Bedbug does not start backing services.
+- `inventory-docs` (tool, parallel with `containerize`): Extracts README/HTML links, `curl` examples, and OpenAPI routes; runs static checks (`DocsInventory`). OpenAPI `$ref`s resolve only to files inside the repository, never URLs; an escaping `$ref` makes the spec a `blocked` finding.
+- `probe` (tool, joins 1 and 2): Removes resources labelled for the target, builds the image with the CPU and memory limits, starts the pod, waits for health, runs read-only then mutating probes, checks docs against the live API, captures logs, removes the run's resources (`Findings`). A startup failure's `blocked` finding lists `ContainerPlan.services` and `risks` as evidence, since Bedbug does not start backing services.
 - `triage` (agent, conditional on `confirmedCount > 0`): Reads `nodes.probe.content.confirmed`; dedupes and sets severity and root cause.
 - `fix` (tool, fallback edge when nothing is confirmed): Drops non-confirmed keys, runs Tirion for findings without an existing PR, opens PRs (`Triage`).
-- `report` (tool): Saves the target's report for the Morning Report and web UI; the CLI posts the Discord message once per night after all targets.
+- `report` (tool): Saves the target's report for the Morning Report and web UI; the CLI posts or updates the night's Discord message after all targets.
 - Agent steps return `{ agentId, content, ... }` with JSON text in `content`; tool steps return `{ name, ok, content }`.
 - Join tool steps receive `{ inputs: [...] }` in edge declaration order; `probe` picks inputs by shape.
 - `buildWorkflow` registers tool steps on its own `OmegaRuntime`; `defineTeam` is unused because teams pass text only.
@@ -32,17 +32,19 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 
 - Uses `AgentWorkflowRunner` with `journal: false`; Bedbug enforces idempotency itself.
 - On `workflow.checkpointed`, writes checkpoints atomically (temp file then rename) to `db/checkpoints/<runId>.json`.
+- A night runs from noon to noon: `nightOf` takes the local date of the start time minus 12 hours, so a 01:00 run on 2026-12-21 belongs to night `2026-12-20` and a run restarted after midnight resumes the same night.
 - On start, a `running` or `failed` run from the same night with a checkpoint resumes under the same run id; otherwise a new `[a-z0-9]{8}` run id starts.
 - Each target run has one `AbortController` that aborts after `limits.targetMinutes`; its signal and deadline reach every step through `StepContext` and kill Podman, `git`, `gh` and Tirion children, gate sleeps and SonarCloud requests. `runNight` waits for every running step (`settled()`) before marking the run and moving on. Failed runs keep checkpoints and finished runs delete them.
 - In-flight steps re-run after crashes, so effects record intent in SQLite (`actions`) and check existing state before retrying (at-least-once).
 - Finished workflow runs are saved with `SqliteWorkflowRunStore` in `db/workflow-runs.sqlite`.
 - Bedbug records live in `db/bedbug.sqlite` (`runs`, `run_findings`, `actions`, `reports`); `run_findings` keeps each run's findings by `(run_id, key)`, and `findingByKey` returns the most recent row.
-- `bb run` holds `db/run.lock` so two runs never share `pods/<target>/`.
+- `bb run` holds `db/run.lock` (`<pid> <boot id>`, hard-linked from `db/run.lock.<pid>`) so two runs never share `pods/<target>/`; a lock from another boot or a dead pid is stale.
 - `inventory-docs` and `report` use `retry: { maxAttempts: 2, backoffMs: 5000 }`; pod build/start/health failures become one `blocked` api finding.
 
 ## Scheduling
 
-- An external cron entry runs `bb run` nightly; there is no daemon.
+- An external cron entry runs `bb run` nightly; there is no daemon. The crontab sets `PATH` and `XDG_RUNTIME_DIR` (see README).
+- Nights are named after the evening they start (noon to noon, local time).
 - Nights that already finished are skipped; failed nights are retried.
 
 ## Run Log
@@ -66,11 +68,11 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 - Commits `"Fix <title>"`, pushes `--force-with-lease -u origin bedbug/<key>`, runs `gh pr create --draft --base <branch> --head bedbug/<key>`, and saves URL with `completeAction("pr:<key>", "done", url)`.
 - Cleans up with `git worktree remove --force` and deletes the prompt file after the SonarQube gate.
 - Unexpected errors before PR creation yield `skipped`; after PR creation they yield `pr_opened`.
-- `gh` receives `GITHUB_TOKEN` as `GH_TOKEN`; `git` uses host credentials; `owner/repo` is parsed from the https or ssh GitHub URL.
+- `gh` receives `GITHUB_TOKEN` as `GH_TOKEN`; `git` uses host credentials; `owner/repo` is parsed by `repoSlug` in `src/config.ts` with the same regex that validates target URLs at config load.
 
 ## SonarQube Gate
 
-- Checks `gh pr checks <url> --json name,state,bucket,link` at once, then every 30s up to `limits.gateMinutes` (capped at the target's remaining budget) for checks matching `/sonar/i`.
+- Checks `gh pr checks <url> --json name,state,bucket,link` at once (after a fix push, only after waiting 30s so the old check is not read), then every 30s up to `limits.gateMinutes` (capped at the target's remaining budget) for checks matching `/sonar/i`.
 - Logs best-effort `tirion pr watch --pr <url> --once --full --json` snapshots on each poll.
 - Bucket `pass`: runs `gh pr ready <url>` and sets outcome `pr_ready`.
 - Bucket `fail` or `cancel`: if `sonarProject` and `SONAR_TOKEN` are set, fetches unresolved SonarCloud PR issues and runs Tirion once in the branch worktree, commits `"Fix SonarQube issues"`, pushes, and re-polls.
@@ -82,7 +84,7 @@ Workflow steps, contracts, durability, Tirion fixing, SonarQube gating, and repo
 - `createReport` upserts `{ findings, triage }` into `reports` by `run_id` and returns counts by status, category, and PR outcome.
 - `buildMorningReport(db, night, runsDir)` builds `MorningReport` strictly from SQLite and `runs/<night>-*.jsonl` (falling back to recorded findings for runs without a report row).
 - `renderMarkdown` outputs: headline, timing/coverage table, confirmed API findings, confirmed Docs findings, PR outcomes, blocked/unverified checks, Bedbug errors/resumes/skips, and a deterministic closing line.
-- Reproduction commands and `file:line` locations render in code spans; target-controlled text is Markdown-escaped; empty sections note emptiness in one line.
-- Discord (`deliverDiscord`): links to `uiUrl`; posts one message under 2000 chars with `?wait=true` and `allowed_mentions: { parse: [] }` under action key `discord:<night>`; never re-sends when `done` and never leaks the webhook URL.
-- Web UI (`bb ui`, default port 4848 on `127.0.0.1`): `GET /` lists nights, `GET /night/<night>` renders HTML via `markdown-it` (`html: false`, `linkify: true`), `GET /api/nights/<night>` returns JSON (404 on invalid/missing night).
+- Times render in the host's local time zone; reproduction commands and `file:line` locations render in code spans; target-controlled text is Markdown-escaped; empty sections note emptiness in one line.
+- Discord (`deliverDiscord`): links to `uiUrl`; one message per night under 2000 chars with `allowed_mentions: { parse: [] }` under action key `discord:<night>`: posted once with `?wait=true`, then edited by later runs or `bb report --send` with `PATCH <webhook>/messages/<id>` (keeping the webhook query); a second message is posted only when the edit returns 404 (first message deleted); other edit failures throw without marking the action failed; never leaks the webhook URL.
+- Web UI (`bb ui`, default port 4848 on `127.0.0.1`): rejects requests whose `Host` is not allowed with 403; `GET /` lists nights (headlines for the 30 most recent, plain links for older ones), `GET /night/<night>` renders HTML via `markdown-it` (`html: false`, `linkify: true`), `GET /api/nights/<night>` returns JSON (404 on invalid/missing night).
 - Inline light/dark stylesheet only; no client-side JavaScript or external assets.

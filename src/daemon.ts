@@ -8,7 +8,7 @@ import type { Db } from "./db.ts";
 import { errorMessage, type Target, workspaceDir } from "./pod.ts";
 import { createRunLog, type RunLog } from "./runlog.ts";
 
-export type NightOptions = {
+type NightOptions = {
   config: Config;
   db: Db;
   fix: FixStep;
@@ -22,8 +22,14 @@ export type TargetResult = { target: string; runId: string; status: "finished" |
 const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
 const pad = (value: number): string => String(value).padStart(2, "0");
 
-export const newRunId = (): string => Array.from(randomBytes(8), (byte) => alphabet[byte % alphabet.length]).join("");
-export const nightOf = (now: Date): string => `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+const nightStartHours = 12;
+
+const newRunId = (): string => Array.from(randomBytes(8), (byte) => alphabet[byte % alphabet.length]).join("");
+export const nightOf = (now: Date): string => {
+  const evening = new Date(now);
+  evening.setHours(evening.getHours() - nightStartHours);
+  return `${evening.getFullYear()}-${pad(evening.getMonth() + 1)}-${pad(evening.getDate())}`;
+};
 
 export async function runNight(options: NightOptions, now = new Date()): Promise<TargetResult[]> {
   const { config, db, home = "." } = options;

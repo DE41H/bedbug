@@ -7,8 +7,8 @@ import type { Config } from "./config.ts";
 import { type ContainerPlan, isRealWithin, parse } from "./contracts.ts";
 
 export type Target = Config["targets"][number];
-export type Limits = Config["limits"];
-export type RunningPod = { pod: string; container: string; network: string; baseUrl: string };
+type Limits = Config["limits"];
+type RunningPod = { pod: string; container: string; network: string; baseUrl: string };
 export type Output = { stdout: string; stderr: string };
 
 export class CommandError extends Error {
@@ -66,7 +66,7 @@ const podman = async (args: string[], timeoutMs = 120_000, signal?: AbortSignal)
   (await execute("podman", args, timeoutMs, podmanEnv, signal)).stdout;
 const git = async (args: string[], signal?: AbortSignal): Promise<string> => (await execute("git", args, 600_000, undefined, signal)).stdout;
 
-export function resourceName(target: string, runId: string): string {
+function resourceName(target: string, runId: string): string {
   if (!idPattern.test(target) || !idPattern.test(runId)) throw new Error(`Invalid target or run id: ${target} ${runId}`);
   return `bedbug-${target}-${runId}`;
 }
@@ -74,13 +74,13 @@ export function resourceName(target: string, runId: string): string {
 export const runLabel = (runId: string): string => `bedbug.run=${runId}`;
 export const targetLabel = (target: string): string => `bedbug.target=${target}`;
 const cleanupLabelPattern = /^bedbug\.(?:run|target)=[a-z0-9][a-z0-9-]*$/;
-export const labelArgs = (runId: string, target: string): string[] => [
+const labelArgs = (runId: string, target: string): string[] => [
   "--label",
   runLabel(runId),
   "--label",
   targetLabel(target),
 ];
-export const imageTag = (target: string, runId: string): string => `bedbug-${target}:${runId}`;
+const imageTag = (target: string, runId: string): string => `bedbug-${target}:${runId}`;
 export const generatedDir = (workspace: string): string => join(dirname(workspace), "generated");
 
 const PodmanInfo = z
@@ -94,7 +94,7 @@ const PodmanInfo = z
   })
   .describe("PodmanInfo");
 
-export function assertPodmanInfo(info: unknown, uid: number | undefined): string {
+function assertPodmanInfo(info: unknown, uid: number | undefined): string {
   const { host, version } = parse(PodmanInfo, info);
   if (!host.security.rootless || uid === 0) throw new Error("Podman must run rootless, not as root");
   if (host.cgroupVersion !== "v2") throw new Error(`Podman needs cgroups v2, found ${host.cgroupVersion}`);
@@ -124,12 +124,18 @@ function resolveInside(workspace: string, path: string): string {
   return absolute;
 }
 
-export function buildArgs(plan: ContainerPlan, runId: string, containerfile: string, context: string, ignorefile?: string): string[] {
+function buildArgs(plan: ContainerPlan, limits: Limits, runId: string, containerfile: string, context: string, ignorefile?: string): string[] {
   resourceName(plan.target, runId);
   return [
     "build",
     "-f",
     containerfile,
+    "--memory",
+    limits.memory,
+    "--cpu-period",
+    "100000",
+    "--cpu-quota",
+    String(Math.round(limits.cpus * 100_000)),
     ...labelArgs(runId, plan.target),
     "-t",
     imageTag(plan.target, runId),
@@ -145,12 +151,12 @@ function writeDefaultIgnore(workspace: string): string {
   return path;
 }
 
-export async function buildImage(plan: ContainerPlan, workspace: string, runId: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+export async function buildImage(plan: ContainerPlan, limits: Limits, workspace: string, runId: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   if (/\.ya?ml$/i.test(plan.containerfile)) throw new Error(`${plan.containerfile} is a compose file, not a Containerfile; Bedbug builds only Containerfiles and Dockerfiles`);
   const containerfile = resolveInside(workspace, plan.containerfile);
   const context = resolveInside(workspace, plan.buildContext);
   const hasIgnore = ignoreFileNames.some((name) => existsSync(join(context, name)));
-  await podman(buildArgs(plan, runId, containerfile, context, hasIgnore ? undefined : writeDefaultIgnore(workspace)), timeoutMs, signal);
+  await podman(buildArgs(plan, limits, runId, containerfile, context, hasIgnore ? undefined : writeDefaultIgnore(workspace)), timeoutMs, signal);
   return imageTag(plan.target, runId);
 }
 
@@ -226,7 +232,7 @@ export async function podLogs(container: string, signal?: AbortSignal, lines = 8
   return [stdout, stderr].filter(Boolean).join("\n").trimEnd();
 }
 
-export const cleanupSteps: { list: string[]; remove: string[][] }[] = [
+const cleanupSteps: { list: string[]; remove: string[][] }[] = [
   { list: ["pod", "ps", "-q"], remove: [["pod", "stop", "-t", "5"], ["pod", "rm", "-f"]] },
   { list: ["ps", "-aq"], remove: [["rm", "-f"]] },
   { list: ["network", "ls", "-q"], remove: [["network", "rm", "-f"]] },
